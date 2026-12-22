@@ -11,7 +11,7 @@ const issuer = process.env.JWT_ISSUER || authUrl;
 const audience = process.env.JWT_AUDIENCE || 'ecocycle-api';
 const jwks = createRemoteJWKSet(new URL(`${authUrl}/api/auth/jwks`));
 const pageSize = 5;
-const activeStatuses = [
+export const activeStatuses = [
   'REQUESTED',
   'APPROVED',
   'SCHEDULED',
