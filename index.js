@@ -35,6 +35,12 @@ import {
   updateAdminCategory,
   updateAdminCategoryStatus,
 } from './admin-categories.js';
+import {
+  createAdminServiceArea,
+  listAdminServiceAreas,
+  updateAdminServiceArea,
+  updateAdminServiceAreaStatus,
+} from './admin-service-areas.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -88,6 +94,10 @@ app.get('/api/admin/categories', requireAdmin, listAdminCategories);
 app.post('/api/admin/categories', requireAdmin, createAdminCategory);
 app.patch('/api/admin/categories/:categoryId', requireAdmin, updateAdminCategory);
 app.patch('/api/admin/categories/:categoryId/status', requireAdmin, updateAdminCategoryStatus);
+app.get('/api/admin/service-areas', requireAdmin, listAdminServiceAreas);
+app.post('/api/admin/service-areas', requireAdmin, createAdminServiceArea);
+app.patch('/api/admin/service-areas/:areaId', requireAdmin, updateAdminServiceArea);
+app.patch('/api/admin/service-areas/:areaId/status', requireAdmin, updateAdminServiceAreaStatus);
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });

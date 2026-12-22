@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { identifiers } from './customer-dashboard.js';
+import { isSelectableServiceArea } from './service-area-rules.js';
 
 const maxCategories = 10;
 const maxWeight = 10000;
@@ -67,10 +68,6 @@ export function isSelectableCategory(record) {
   return record?.active === true && bookableCategory(record);
 }
 
-function validArea(record) {
-  return typeof record.name === 'string' && Boolean(record.name.trim());
-}
-
 export async function pickupOptions(_req, res) {
   const db = mongoose.connection.db;
   const [categories, areas] = await Promise.all([
@@ -97,7 +94,7 @@ export async function pickupOptions(_req, res) {
           pricePerKg: category.pricePerKg,
         })),
       serviceAreas: areas
-        .filter(validArea)
+        .filter(isSelectableServiceArea)
         .map((area) => ({ id: String(area._id), name: area.name.trim() })),
       currency,
       maxCategories,
@@ -219,7 +216,7 @@ export async function createPickupRequest(req, res) {
         { projection: { name: 1 } }
       ),
   ]);
-  if (!serviceArea || !validArea(serviceArea))
+  if (!serviceArea || !isSelectableServiceArea(serviceArea))
     return res
       .status(422)
       .json({
