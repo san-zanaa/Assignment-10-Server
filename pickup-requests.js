@@ -63,6 +63,10 @@ function bookableCategory(record) {
   );
 }
 
+export function isSelectableCategory(record) {
+  return record?.active === true && bookableCategory(record);
+}
+
 function validArea(record) {
   return typeof record.name === 'string' && Boolean(record.name.trim());
 }
@@ -86,7 +90,7 @@ export async function pickupOptions(_req, res) {
     success: true,
     data: {
       categories: categories
-        .filter(bookableCategory)
+        .filter(isSelectableCategory)
         .map((category) => ({
           id: String(category._id),
           name: category.name.trim(),
@@ -225,7 +229,7 @@ export async function createPickupRequest(req, res) {
       });
   const catalog = new Map(
     categories
-      .filter(bookableCategory)
+      .filter(isSelectableCategory)
       .map((category) => [String(category._id), category])
   );
   if (details.categories.some((line) => !catalog.has(line.categoryId)))
