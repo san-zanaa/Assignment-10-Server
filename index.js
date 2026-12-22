@@ -23,6 +23,12 @@ import {
   updateAdminCustomerProfile,
   updateAdminCustomerStatus,
 } from './admin-customers.js';
+import {
+  getAdminOperator,
+  listAdminOperators,
+  updateAdminOperatorProfile,
+  updateAdminOperatorStatus,
+} from './admin-operators.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -68,6 +74,10 @@ app.get('/api/admin/customers', requireAdmin, listAdminCustomers);
 app.get('/api/admin/customers/:customerId', requireAdmin, getAdminCustomer);
 app.patch('/api/admin/customers/:customerId/profile', requireAdmin, updateAdminCustomerProfile);
 app.patch('/api/admin/customers/:customerId/status', requireAdmin, updateAdminCustomerStatus);
+app.get('/api/admin/operators', requireAdmin, listAdminOperators);
+app.get('/api/admin/operators/:operatorId', requireAdmin, getAdminOperator);
+app.patch('/api/admin/operators/:operatorId/profile', requireAdmin, updateAdminOperatorProfile);
+app.patch('/api/admin/operators/:operatorId/status', requireAdmin, updateAdminOperatorStatus);
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
