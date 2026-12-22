@@ -30,6 +30,12 @@ Use the same MongoDB database for Next.js Better Auth and Express. Set `BETTER_A
 
 The overview endpoint performs no writes and creates no example or placeholder records.
 
+## Customer payment history
+
+`GET /api/customer/payments?search=&status=ALL&from=YYYY-MM-DD&to=YYYY-MM-DD&page=1` returns customer-owned payment summaries and up to ten records per page. Search matches a transaction ID or pickup request number; supported statuses are `UNPAID`, `PENDING`, `PAID`, and `FAILED`. Date bounds use Bangladesh local calendar days. Summary counts cover all of the customer's records; the paid amount includes only `PAID` records with a verified date. The endpoint is read-only, uses the same verified customer middleware and ownership scope as the dashboard, and returns only selected payment fields with private no-store caching.
+
+No payment gateway is configured in this backend. The endpoint reads existing records only; it does not create transactions, verify payments, or change statuses. Method and provider reference fields appear only when already present on an existing payment record.
+
 ## Request waste pickup
 
 Both endpoints require the existing customer JWT and live session verification.
