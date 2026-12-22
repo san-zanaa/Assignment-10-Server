@@ -1,0 +1,27 @@
+{
+  "name": "assignment-10-server",
+  "version": "1.0.0",
+  "description": "EcoCycle waste collection and recycling API",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "check": "node --check index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "jose": "^6.3.1",
+    "mongodb": "^8.0.0",
+    "mongoose": "^9.13.6",
+    "zod": "^4.6.7"
+  }
+}

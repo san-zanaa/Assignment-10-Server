@@ -1,0 +1,62 @@
+﻿import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import mongoose from 'mongoose';
+
+const app = express();
+const port = Number(process.env.PORT || 5000);
+const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
+const mongoUri = process.env.MONGODB_URI || process.env.MONGODB_URL;
+
+app.use(helmet());
+app.use(cors({ origin: clientUrl, credentials: true }));
+app.use(express.json());
+
+app.get('/', (_req, res) => {
+  res.json({ success: true, message: 'EcoCycle API is running' });
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({ success: true, service: 'ecocycle-api' });
+});
+
+app.get('/api/ready', (_req, res) => {
+  const connected = mongoose.connection.readyState === 1;
+  res.status(connected ? 200 : 503).json({
+    success: connected,
+    database: connected ? 'connected' : 'unavailable',
+  });
+});
+
+app.use((_req, res) => {
+  res.status(404).json({ success: false, message: 'Route not found' });
+});
+
+app.use((error, _req, res, _next) => {
+  const status = error.status >= 400 && error.status < 500 ? error.status : 500;
+  res.status(status).json({
+    success: false,
+    message: status === 500 ? 'Internal server error' : 'Invalid request',
+  });
+});
+
+const server = app.listen(port, () => {
+  console.log(`EcoCycle API listening on port ${port}`);
+});
+
+if (mongoUri) {
+  mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 })
+    .then(() => console.log('MongoDB connected'))
+    .catch(() => console.error('MongoDB connection failed. Check the URI and network access.'));
+} else {
+  console.warn('MONGODB_URI is missing. Database readiness is unavailable.');
+}
+
+async function shutdown() {
+  server.close();
+  await mongoose.disconnect();
+}
+
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);
