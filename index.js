@@ -4,6 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { requireCustomer, customerDashboard } from './customer-dashboard.js';
+import { pickupOptions, createPickupRequest } from './pickup-requests.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -31,6 +32,8 @@ app.get('/api/ready', (_req, res) => {
 });
 
 app.get('/api/customer/dashboard', requireCustomer, customerDashboard);
+app.get('/api/customer/pickup-options', requireCustomer, pickupOptions);
+app.post('/api/customer/requests', requireCustomer, createPickupRequest);
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });

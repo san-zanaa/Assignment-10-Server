@@ -28,4 +28,15 @@ Use the same MongoDB database for Next.js Better Auth and Express. Set `BETTER_A
 - Pending requests count nonterminal lifecycle states; completed collections count requests collected or later. Recycling totals include processed category lines on paid requests only.
 - Both collections use stable descending `createdAt` and `_id` pagination. Add the ownership/date indexes when the domain write workflows are introduced.
 
-The overview endpoint performs no writes and creates no example or placeholder records. Pickup creation, payment processing, notifications and recycling operations remain future phases.
+The overview endpoint performs no writes and creates no example or placeholder records.
+
+## Request waste pickup
+
+Both endpoints require the existing customer JWT and live session verification.
+
+- `GET /api/customer/pickup-options` returns active `categories` with valid numeric two-decimal `pricePerKg` (BDT) and active `serviceAreas`; both use `_id`, `name`, and `active`. Unpriced categories cannot be booked. The response includes the booking limits and current Bangladesh date. No default catalogue is seeded.
+- `POST /api/customer/requests` accepts `idempotencyKey` (UUID), `categories` (one to ten lines with `categoryId`, numeric `estimatedWeight` in kg, and optional `notes`), `contactName`, `phone`, `serviceAreaId`, `address`, `preferredDate` (`YYYY-MM-DD`), `preferredTime` (`HH:mm` in Bangladesh), and optional `instructions`. Extra fields such as owner, prices, status and operator are rejected. Preferred date/time must be in the future. Estimated weight is 0.01–10,000 kg per category, with two-decimal precision.
+- The server calculates the sum of weight times price using integer hundredths and rounds the total once to the nearest paisa; it snapshots `categoryName`, `unitPrice`, `estimatedWeight`, `notes` and `processingStatus: PENDING`. The request contains `customerId`, authenticated `customer` snapshot, `pickup` contact/address/area/time/instructions, `estimatedFee`, `currency: BDT`, `requestNumber`, `status: REQUESTED`, `paymentStatus: UNPAID` and timestamps.
+- New submissions return HTTP 201 with the saved request ID, request number, status, payment status and estimated fee. Identical replays return HTTP 200 with the original record; conflicting payloads for the same customer and idempotency key return HTTP 409. The first submission ensures unique request-number and customer/idempotency indexes plus the customer history index.
+
+Booking is available only when real active priced categories and service areas exist. Payment processing, notifications and recycling operations remain future phases.

@@ -1,0 +1,295 @@
+import { createHash, randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
+import { z } from 'zod';
+import { identifiers } from './customer-dashboard.js';
+
+const maxCategories = 10;
+const maxWeight = 10000;
+const maxPrice = 100000;
+const currency = 'BDT';
+const idSchema = z.string().trim().min(1).max(100);
+const twoDecimals = (value) =>
+  Math.abs(value * 100 - Math.round(value * 100)) < 0.000001;
+const pickupSchema = z
+  .object({
+    idempotencyKey: z.uuid(),
+    categories: z
+      .array(
+        z
+          .object({
+            categoryId: idSchema,
+            estimatedWeight: z
+              .number()
+              .min(0.01)
+              .max(maxWeight)
+              .refine(twoDecimals, 'Use up to two decimal places'),
+            notes: z.string().trim().max(500).optional().default(''),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(maxCategories)
+      .refine(
+        (lines) =>
+          new Set(lines.map((line) => line.categoryId)).size === lines.length,
+        'Select each category only once'
+      ),
+    contactName: z.string().trim().min(2).max(100),
+    phone: z
+      .string()
+      .trim()
+      .regex(/^\+?[0-9][0-9 ()-]{6,19}$/, 'Enter a valid phone number')
+      .refine((value) => {
+        const digits = value.replace(/\D/g, '');
+        return digits.length >= 7 && digits.length <= 15;
+      }, 'Enter a valid phone number'),
+    serviceAreaId: idSchema,
+    address: z.string().trim().min(10).max(500),
+    preferredDate: z.iso.date(),
+    preferredTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    instructions: z.string().trim().max(1000).optional().default(''),
+  })
+  .strict();
+
+function bookableCategory(record) {
+  return (
+    typeof record.name === 'string' &&
+    record.name.trim() &&
+    typeof record.pricePerKg === 'number' &&
+    Number.isFinite(record.pricePerKg) &&
+    record.pricePerKg >= 0 &&
+    record.pricePerKg <= maxPrice &&
+    twoDecimals(record.pricePerKg)
+  );
+}
+
+function validArea(record) {
+  return typeof record.name === 'string' && Boolean(record.name.trim());
+}
+
+export async function pickupOptions(_req, res) {
+  const db = mongoose.connection.db;
+  const [categories, areas] = await Promise.all([
+    db
+      .collection('categories')
+      .find({ active: true }, { projection: { name: 1, pricePerKg: 1 } })
+      .sort({ name: 1, _id: 1 })
+      .toArray(),
+    db
+      .collection('serviceAreas')
+      .find({ active: true }, { projection: { name: 1 } })
+      .sort({ name: 1, _id: 1 })
+      .toArray(),
+  ]);
+  res.set('Cache-Control', 'private, no-store');
+  return res.json({
+    success: true,
+    data: {
+      categories: categories
+        .filter(bookableCategory)
+        .map((category) => ({
+          id: String(category._id),
+          name: category.name.trim(),
+          pricePerKg: category.pricePerKg,
+        })),
+      serviceAreas: areas
+        .filter(validArea)
+        .map((area) => ({ id: String(area._id), name: area.name.trim() })),
+      currency,
+      maxCategories,
+      maxWeight,
+      minDate: new Date(Date.now() + 6 * 3600000).toISOString().slice(0, 10),
+    },
+  });
+}
+
+let indexesPromise;
+async function ensureRequestIndexes(collection) {
+  indexesPromise ??= collection
+    .createIndexes([
+      {
+        key: { customerId: 1, createdAt: -1, _id: -1 },
+        name: 'customer_request_history',
+      },
+      {
+        key: { customerId: 1, idempotencyKey: 1 },
+        name: 'unique_customer_submission',
+        unique: true,
+        partialFilterExpression: { idempotencyKey: { $type: 'string' } },
+      },
+      {
+        key: { requestNumber: 1 },
+        name: 'unique_request_number',
+        unique: true,
+        partialFilterExpression: { requestNumber: { $type: 'string' } },
+      },
+    ])
+    .catch((error) => {
+      indexesPromise = undefined;
+      throw error;
+    });
+  await indexesPromise;
+}
+
+function requestResponse(res, request, replayed) {
+  res.set('Cache-Control', 'private, no-store');
+  return res.status(replayed ? 200 : 201).json({
+    success: true,
+    data: {
+      id: String(request._id),
+      requestNumber: request.requestNumber,
+      status: request.status,
+      paymentStatus: request.paymentStatus,
+      estimatedFee: request.estimatedFee,
+      currency,
+    },
+  });
+}
+
+function replayResponse(res, request, payloadHash) {
+  if (request.payloadHash !== payloadHash)
+    return res
+      .status(409)
+      .json({
+        success: false,
+        message:
+          'This submission has already been used with different details. Check your requests before creating another.',
+      });
+  return requestResponse(res, request, true);
+}
+
+export async function createPickupRequest(req, res) {
+  const parsed = pickupSchema.safeParse(req.body);
+  if (!parsed.success)
+    return res
+      .status(400)
+      .json({
+        success: false,
+        message: 'Check the pickup request fields.',
+        errors: parsed.error.issues.map((issue) => ({
+          field: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+  const { idempotencyKey, ...details } = parsed.data;
+  const payloadHash = createHash('sha256')
+    .update(JSON.stringify(details))
+    .digest('hex');
+  const db = mongoose.connection.db;
+  const requests = db.collection('collectionRequests');
+  const ownerKey = { customerId: req.customerId, idempotencyKey };
+  const existing = await requests.findOne(ownerKey);
+  if (existing) return replayResponse(res, existing, payloadHash);
+
+  // Bangladesh pickup times are interpreted in Asia/Dhaka (UTC+06:00).
+  const pickupAt = new Date(
+    `${details.preferredDate}T${details.preferredTime}:00+06:00`
+  );
+  if (!Number.isFinite(pickupAt.getTime()) || pickupAt <= new Date())
+    return res
+      .status(400)
+      .json({
+        success: false,
+        message: 'Choose a pickup date and time in the future.',
+      });
+
+  const [categories, serviceArea] = await Promise.all([
+    db
+      .collection('categories')
+      .find(
+        {
+          _id: {
+            $in: details.categories.flatMap((line) =>
+              identifiers(line.categoryId)
+            ),
+          },
+          active: true,
+        },
+        { projection: { name: 1, pricePerKg: 1 } }
+      )
+      .toArray(),
+    db
+      .collection('serviceAreas')
+      .findOne(
+        { _id: { $in: identifiers(details.serviceAreaId) }, active: true },
+        { projection: { name: 1 } }
+      ),
+  ]);
+  if (!serviceArea || !validArea(serviceArea))
+    return res
+      .status(422)
+      .json({
+        success: false,
+        message:
+          'The selected service area is no longer available. Choose an active service area.',
+      });
+  const catalog = new Map(
+    categories
+      .filter(bookableCategory)
+      .map((category) => [String(category._id), category])
+  );
+  if (details.categories.some((line) => !catalog.has(line.categoryId)))
+    return res
+      .status(422)
+      .json({
+        success: false,
+        message:
+          'One or more waste categories are unavailable or do not have a configured price. Refresh the form and select active categories.',
+      });
+
+  let hundredthMinorUnits = 0;
+  const snapshots = details.categories.map((line) => {
+    const category = catalog.get(line.categoryId);
+    const unitPrice = category.pricePerKg;
+    // Integer hundredths preserve two-decimal BDT and kg precision. Round the
+    // final sum to the nearest paisa once, rather than rounding individual lines.
+    hundredthMinorUnits +=
+      Math.round(line.estimatedWeight * 100) * Math.round(unitPrice * 100);
+    return {
+      categoryId: String(category._id),
+      categoryName: category.name.trim(),
+      estimatedWeight: line.estimatedWeight,
+      unitPrice,
+      notes: line.notes,
+      processingStatus: 'PENDING',
+    };
+  });
+  const now = new Date();
+  const request = {
+    ...ownerKey,
+    payloadHash,
+    requestNumber: `ECO-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`,
+    customer: {
+      name: req.customerProfile.name,
+      email: req.customerProfile.email,
+    },
+    categories: snapshots,
+    estimatedFee: Math.round(hundredthMinorUnits / 100) / 100,
+    currency,
+    pickup: {
+      contactName: details.contactName,
+      phone: details.phone,
+      serviceAreaId: String(serviceArea._id),
+      serviceAreaName: serviceArea.name.trim(),
+      address: details.address,
+      preferredDate: details.preferredDate,
+      preferredTime: details.preferredTime,
+      preferredAt: pickupAt,
+      instructions: details.instructions,
+    },
+    status: 'REQUESTED',
+    paymentStatus: 'UNPAID',
+    createdAt: now,
+    updatedAt: now,
+  };
+  await ensureRequestIndexes(requests);
+  try {
+    const result = await requests.insertOne(request);
+    return requestResponse(res, { ...request, _id: result.insertedId }, false);
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    const saved = await requests.findOne(ownerKey);
+    if (!saved) throw error;
+    return replayResponse(res, saved, payloadHash);
+  }
+}

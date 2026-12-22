@@ -32,7 +32,7 @@ const querySchema = z
   })
   .strict();
 
-function identifiers(value) {
+export function identifiers(value) {
   return mongoose.isObjectIdOrHexString(value)
     ? [value, new mongoose.Types.ObjectId(value)]
     : [value];
@@ -83,7 +83,7 @@ export async function requireCustomer(req, res, next) {
       .collection('user')
       .findOne(
         { _id: { $in: userIds } },
-        { projection: { role: 1, active: 1, banned: 1 } }
+        { projection: { role: 1, active: 1, banned: 1, name: 1, email: 1 } }
       ),
     db
       .collection('session')
@@ -108,6 +108,7 @@ export async function requireCustomer(req, res, next) {
       .json({ success: false, message: 'Customer access required' });
   }
   req.customerId = payload.sub;
+  req.customerProfile = { name: user.name, email: user.email };
   return next();
 }
 
