@@ -57,7 +57,7 @@ export function summarizeAdminRecycling(records) {
   };
 }
 
-function baseStages() {
+export function adminRecyclingBaseStages() {
   return [
     { $match: { status: { $in: statuses }, 'categories.actualWeight': { $type: 'number', $gte: 0, $lte: maximumWeightKg } } },
     { $unwind: { path: '$categories', includeArrayIndex: 'categoryIndex' } },
@@ -131,7 +131,7 @@ export async function listAdminRecycling(req, res) {
   const query = parsed.data;
   const collection = mongoose.connection.db.collection('collectionRequests');
   const [records, stats] = await Promise.all([
-    collection.aggregate([...baseStages(),
+    collection.aggregate([...adminRecyclingBaseStages(),
       ...(query.search ? [{ $match: { $or: [
         { requestNumber: { $regex: RegExp.escape(query.search), $options: 'i' } },
         { 'customer.name': { $regex: RegExp.escape(query.search), $options: 'i' } },
@@ -145,7 +145,7 @@ export async function listAdminRecycling(req, res) {
       { $sort: query.sort === 'date_asc' ? { collectionDate: 1, requestNumber: 1, categoryIndex: 1 } : query.sort === 'weight_asc' ? { actualWeight: 1, requestNumber: 1, categoryIndex: 1 } : query.sort === 'weight_desc' ? { actualWeight: -1, requestNumber: -1, categoryIndex: -1 } : { collectionDate: -1, requestNumber: -1, categoryIndex: -1 } },
       { $facet: { items: [{ $skip: (query.page - 1) * pageSize }, { $limit: pageSize }], total: [{ $count: 'count' }] } },
     ]).toArray(),
-    collection.aggregate([...baseStages(), { $facet: {
+    collection.aggregate([...adminRecyclingBaseStages(), { $facet: {
       records: [{ $project: { requestNumber: 1, status: 1, categoryName: 1, actualWeight: 1, recyclableWeight: 1, nonRecyclableWeight: 1, processingStatus: 1, collectionDate: 1 } }],
       categories: [{ $group: { _id: '$categoryName' } }, { $sort: { _id: 1 } }],
     } }]).toArray(),
@@ -163,7 +163,7 @@ export async function getAdminRecyclingRecord(req, res) {
     { $match: { requestNumber: params.data.requestNumber, status: { $in: statuses } } },
     { $unwind: { path: '$categories', includeArrayIndex: 'categoryIndex' } },
     { $match: { categoryIndex: params.data.categoryIndex, 'categories.actualWeight': { $type: 'number', $gte: 0, $lte: maximumWeightKg } } },
-    ...baseStages().slice(3),
+    ...adminRecyclingBaseStages().slice(3),
     { $limit: 1 },
   ]).toArray();
   if (!records[0]) return res.status(404).json({ success: false, message: 'Collected recycling record not found' });

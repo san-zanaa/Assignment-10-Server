@@ -43,6 +43,7 @@ import {
 } from './admin-service-areas.js';
 import { getAdminPayment, listAdminPayments } from './admin-payments.js';
 import { getAdminRecyclingRecord, listAdminRecycling } from './admin-recycling.js';
+import { getAdminAnalytics } from './admin-analytics.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -104,6 +105,7 @@ app.get('/api/admin/payments', requireAdmin, listAdminPayments);
 app.get('/api/admin/payments/:paymentId', requireAdmin, getAdminPayment);
 app.get('/api/admin/recycling', requireAdmin, listAdminRecycling);
 app.get('/api/admin/recycling/:requestNumber/:categoryIndex', requireAdmin, getAdminRecyclingRecord);
+app.get('/api/admin/analytics', requireAdmin, getAdminAnalytics);
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
