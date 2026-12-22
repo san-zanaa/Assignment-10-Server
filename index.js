@@ -17,6 +17,12 @@ import {
   rejectAdminRequest,
   scheduleAdminRequest,
 } from './admin-requests.js';
+import {
+  getAdminCustomer,
+  listAdminCustomers,
+  updateAdminCustomerProfile,
+  updateAdminCustomerStatus,
+} from './admin-customers.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -58,6 +64,10 @@ app.post('/api/admin/requests/:requestNumber/approve', requireAdmin, approveAdmi
 app.post('/api/admin/requests/:requestNumber/reject', requireAdmin, rejectAdminRequest);
 app.post('/api/admin/requests/:requestNumber/assign', requireAdmin, assignAdminRequest);
 app.post('/api/admin/requests/:requestNumber/schedule', requireAdmin, scheduleAdminRequest);
+app.get('/api/admin/customers', requireAdmin, listAdminCustomers);
+app.get('/api/admin/customers/:customerId', requireAdmin, getAdminCustomer);
+app.patch('/api/admin/customers/:customerId/profile', requireAdmin, updateAdminCustomerProfile);
+app.patch('/api/admin/customers/:customerId/status', requireAdmin, updateAdminCustomerStatus);
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
