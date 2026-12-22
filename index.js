@@ -41,6 +41,7 @@ import {
   updateAdminServiceArea,
   updateAdminServiceAreaStatus,
 } from './admin-service-areas.js';
+import { getAdminPayment, listAdminPayments } from './admin-payments.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -98,6 +99,8 @@ app.get('/api/admin/service-areas', requireAdmin, listAdminServiceAreas);
 app.post('/api/admin/service-areas', requireAdmin, createAdminServiceArea);
 app.patch('/api/admin/service-areas/:areaId', requireAdmin, updateAdminServiceArea);
 app.patch('/api/admin/service-areas/:areaId/status', requireAdmin, updateAdminServiceAreaStatus);
+app.get('/api/admin/payments', requireAdmin, listAdminPayments);
+app.get('/api/admin/payments/:paymentId', requireAdmin, getAdminPayment);
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
