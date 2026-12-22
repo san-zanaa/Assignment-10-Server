@@ -38,79 +38,95 @@ export function identifiers(value) {
     : [value];
 }
 
-export async function requireCustomer(req, res, next) {
-  const match = req.get('authorization')?.match(/^Bearer ([^\s]+)$/i);
-  if (!match)
-    return res
-      .status(401)
-      .json({ success: false, message: 'Authentication required' });
-  let payload;
-  try {
-    ({ payload } = await jwtVerify(match[1], jwks, {
-      issuer,
-      audience,
-      algorithms: ['EdDSA'],
-      requiredClaims: ['sub', 'exp', 'iat', 'role', 'sessionId'],
-    }));
-  } catch {
-    return res
-      .status(401)
-      .json({ success: false, message: 'Invalid or expired token' });
-  }
-  if (
-    typeof payload.sub !== 'string' ||
-    !payload.sub ||
-    typeof payload.sessionId !== 'string' ||
-    !payload.sessionId
-  ) {
-    return res.status(401).json({ success: false, message: 'Invalid session' });
-  }
-  if (payload.role !== 'customer')
-    return res
-      .status(403)
-      .json({ success: false, message: 'Customer access required' });
-  if (mongoose.connection.readyState !== 1)
-    return res
-      .status(503)
-      .json({ success: false, message: 'Database unavailable' });
+export function requireRole(requiredRole) {
+  return async function requireAuthenticatedRole(req, res, next) {
+    const match = req.get('authorization')?.match(/^Bearer ([^\s]+)$/i);
+    if (!match)
+      return res
+        .status(401)
+        .json({ success: false, message: 'Authentication required' });
+    let payload;
+    try {
+      ({ payload } = await jwtVerify(match[1], jwks, {
+        issuer,
+        audience,
+        algorithms: ['EdDSA'],
+        requiredClaims: ['sub', 'exp', 'iat', 'role', 'sessionId'],
+      }));
+    } catch {
+      return res
+        .status(401)
+        .json({ success: false, message: 'Invalid or expired token' });
+    }
+    if (
+      typeof payload.sub !== 'string' ||
+      !payload.sub ||
+      typeof payload.sessionId !== 'string' ||
+      !payload.sessionId
+    ) {
+      return res
+        .status(401)
+        .json({ success: false, message: 'Invalid session' });
+    }
+    if (payload.role !== requiredRole)
+      return res
+        .status(403)
+        .json({ success: false, message: `${requiredRole} access required` });
+    if (mongoose.connection.readyState !== 1)
+      return res
+        .status(503)
+        .json({ success: false, message: 'Database unavailable' });
 
-  // Check the live auth records as well as the signed token so logout and role
-  // changes take effect immediately. Better Auth owns these collections.
-  const db = mongoose.connection.db;
-  const userIds = identifiers(payload.sub);
-  const [user, session] = await Promise.all([
-    db
-      .collection('user')
-      .findOne(
-        { _id: { $in: userIds } },
-        { projection: { role: 1, active: 1, banned: 1, name: 1, email: 1 } }
-      ),
-    db
-      .collection('session')
-      .findOne(
-        {
-          _id: { $in: identifiers(payload.sessionId) },
-          userId: { $in: userIds },
-          expiresAt: { $gt: new Date() },
-        },
-        { projection: { _id: 1 } }
-      ),
-  ]);
-  if (!user || !session)
-    return res.status(401).json({ success: false, message: 'Session expired' });
-  if (
-    (user.role != null && user.role !== 'customer') ||
-    user.active === false ||
-    user.banned === true
-  ) {
-    return res
-      .status(403)
-      .json({ success: false, message: 'Customer access required' });
-  }
-  req.customerId = payload.sub;
-  req.customerProfile = { name: user.name, email: user.email };
-  return next();
+    // Check live Better Auth user and session records so logout, role changes,
+    // and account deactivation take effect immediately.
+    const db = mongoose.connection.db;
+    const userIds = identifiers(payload.sub);
+    const [user, session] = await Promise.all([
+      db
+        .collection('user')
+        .findOne(
+          { _id: { $in: userIds } },
+          { projection: { role: 1, active: 1, banned: 1, name: 1, email: 1 } }
+        ),
+      db
+        .collection('session')
+        .findOne(
+          {
+            _id: { $in: identifiers(payload.sessionId) },
+            userId: { $in: userIds },
+            expiresAt: { $gt: new Date() },
+          },
+          { projection: { _id: 1 } }
+        ),
+    ]);
+    if (!user || !session)
+      return res
+        .status(401)
+        .json({ success: false, message: 'Session expired' });
+    const userRole = user.role ?? 'customer';
+    if (
+      userRole !== requiredRole ||
+      user.active === false ||
+      user.banned === true
+    )
+      return res
+        .status(403)
+        .json({ success: false, message: `${requiredRole} access required` });
+
+    req.authUserId = payload.sub;
+    req.authRole = requiredRole;
+    req.authProfile = { name: user.name, email: user.email };
+    if (requiredRole === 'customer') {
+      req.customerId = payload.sub;
+      req.customerProfile = req.authProfile;
+    }
+    if (requiredRole === 'admin') req.adminId = payload.sub;
+    return next();
+  };
 }
+
+export const requireCustomer = requireRole('customer');
+export const requireAdmin = requireRole('admin');
 
 // Read contracts for the domain collections. No collections or sample data are
 // created by this endpoint. Request snapshots and verified payment records are
