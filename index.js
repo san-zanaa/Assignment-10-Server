@@ -7,6 +7,7 @@ import { requireCustomer, customerDashboard } from './customer-dashboard.js';
 import { pickupOptions, createPickupRequest } from './pickup-requests.js';
 import { listCustomerRequests, getCustomerRequest, cancelCustomerRequest } from './customer-requests.js';
 import { listCustomerPayments } from './customer-payments.js';
+import { getCustomerRecyclingImpact } from './customer-recycling-impact.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -40,6 +41,7 @@ app.get('/api/customer/requests', requireCustomer, listCustomerRequests);
 app.get('/api/customer/requests/:requestNumber', requireCustomer, getCustomerRequest);
 app.post('/api/customer/requests/:requestNumber/cancel', requireCustomer, cancelCustomerRequest);
 app.get('/api/customer/payments', requireCustomer, listCustomerPayments);
+app.get('/api/customer/recycling-impact', requireCustomer, getCustomerRecyclingImpact);
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
