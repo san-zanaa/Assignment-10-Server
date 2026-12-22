@@ -50,7 +50,7 @@ export async function listCustomerPayments(req, res) {
   if (query.status !== 'ALL') filter.status = query.status;
   if (query.from || query.to) filter.createdAt = dateRange(query);
   if (query.search) {
-    const search = new RegExp(query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const search = new RegExp(RegExp.escape(query.search), 'i');
     const alternatives = [
       { transactionId: search },
       { providerTransactionId: search },
