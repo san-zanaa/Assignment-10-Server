@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { requireAdmin, requireCustomer, requireOperator, customerDashboard } from './customer-dashboard.js';
 import { getOperatorDashboard } from './operator-dashboard.js';
+import { collectOperatorRequest, getOperatorRequest, listOperatorRequests } from './operator-requests.js';
 import { pickupOptions, createPickupRequest } from './pickup-requests.js';
 import { listCustomerRequests, getCustomerRequest, cancelCustomerRequest } from './customer-requests.js';
 import { listCustomerPayments } from './customer-payments.js';
@@ -73,6 +74,9 @@ app.get('/api/ready', (_req, res) => {
 
 app.get('/api/customer/dashboard', requireCustomer, customerDashboard);
 app.get('/api/operator/dashboard', requireOperator, getOperatorDashboard);
+app.get('/api/operator/requests', requireOperator, listOperatorRequests);
+app.get('/api/operator/requests/:requestNumber', requireOperator, getOperatorRequest);
+app.post('/api/operator/requests/:requestNumber/collect', requireOperator, collectOperatorRequest);
 app.get('/api/customer/pickup-options', requireCustomer, pickupOptions);
 app.post('/api/customer/requests', requireCustomer, createPickupRequest);
 app.get('/api/customer/requests', requireCustomer, listCustomerRequests);

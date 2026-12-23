@@ -405,6 +405,7 @@ export async function assignAdminRequest(req, res) {
           id: String(operator._id),
           name: operator.name.trim(),
           email: operator.email,
+          assignedAt: at,
         },
         'pickup.scheduledDate': parsed.data.scheduledDate,
         'pickup.scheduledTime': parsed.data.scheduledTime,

@@ -36,6 +36,13 @@ The overview endpoint performs no writes and creates no example or placeholder r
 
 Today's schedule and dates use the Bangladesh calendar. Actual collected weight includes valid numeric actual weights on requests that have reached a collection status. Month-to-date actual weight is attributed using the `COLLECTED` status history timestamp; completed this week uses the `COMPLETED` history timestamp. A daily trend is not returned because the current operator workflow does not provide a complete daily collection history.
 
+## Operator assigned pickup requests
+
+- `GET /api/operator/requests` supports `search`, `status`, `category`, `pickupDate`, `sort`, and `page`. Filters, totals, category options and page rows all use `operator.id` from the verified session. The `newAssignedRequests` statistic counts assignments with `operator.assignedAt` in the prior seven days. Search is limited to request number and customer name; response fields are limited to pickup customer/contact, waste lines, address/area, dates, status, and assignment details.
+- `GET /api/operator/requests/:requestNumber` uses both the request number and authenticated `operator.id` in the database lookup. Requests assigned to a different operator return the same not-found response as unknown requests.
+- `POST /api/operator/requests/:requestNumber/collect` accepts an empty JSON object only. The update is conditional on the authenticated operator assignment and current `SCHEDULED` status. It stores the `COLLECTED` status, collection timestamp, and status history event atomically. It cannot set payment, completion, fee, weights, customer, or assignment fields. Actual-weight recording remains outside the current implemented operator workflow.
+- Admin assignment now stores `operator.assignedAt`; older records without that field are presented as unrecorded.
+
 ## Customer payment history
 
 `GET /api/customer/payments?search=&status=ALL&from=YYYY-MM-DD&to=YYYY-MM-DD&page=1` returns customer-owned payment summaries and up to ten records per page. Search matches a transaction ID or pickup request number; supported statuses are `UNPAID`, `PENDING`, `PAID`, and `FAILED`. Date bounds use Bangladesh local calendar days. Summary counts cover all of the customer's records; the paid amount includes only `PAID` records with a verified date. The endpoint is read-only, uses the same verified customer middleware and ownership scope as the dashboard, and returns only selected payment fields with private no-store caching.
