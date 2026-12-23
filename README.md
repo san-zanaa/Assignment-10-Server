@@ -15,6 +15,12 @@ The server defaults to port 5000 and allows the frontend origin `http://localhos
 - `GET http://localhost:3000/api/backend/health` checks the frontend-to-backend connection.
 - `GET http://localhost:5000/api/ready` reports MongoDB connection readiness (HTTP 503 if unavailable).
 
+## Initial Admin setup
+
+Set `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `ADMIN_ROLE=ADMIN` in the backend's ignored `.env` file. `ADMIN_NAME` is optional. Configure the same MongoDB database and `BETTER_AUTH_URL` used by the Next.js app. Start the Next.js authentication service, then run `npm run seed:admin` in this backend directory.
+
+The command uses Better Auth registration for password hashing and promotes only the newly created account to the stored `admin` role. If the configured email already belongs to an Admin, the command succeeds without changing the account or password. It refuses an email belonging to any other role or an initial setup when a different Admin already exists. Public registration stays customer-only. Use the common `/login` page to sign in.
+
 ## Customer dashboard overview
 
 `GET /api/customer/dashboard?requestsPage=1&paymentsPage=1` returns customer-owned overview metrics and up to five requests and payments per page. Send a Better Auth JWT as `Authorization: Bearer <token>`. Express verifies the token using the Next.js `/api/auth/jwks` endpoint, checks issuer and audience, confirms the live session and customer role, and scopes every domain query to the verified user ID. Responses are private and uncached.
