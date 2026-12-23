@@ -1,25 +1,12 @@
 import mongoose from 'mongoose';
 import { identifiers } from './customer-dashboard.js';
-
-const maximumWeightKg = 10000;
+import { toHundredths } from './recycling-rules.js';
 const recentLimit = 30;
 const monthFormatter = new Intl.DateTimeFormat('en-CA', {
   month: '2-digit',
   timeZone: 'Asia/Dhaka',
   year: 'numeric',
 });
-
-function toHundredths(value) {
-  if (
-    typeof value !== 'number' ||
-    !Number.isFinite(value) ||
-    value < 0 ||
-    value > maximumWeightKg
-  )
-    return null;
-  const hundredths = Math.round(value * 100);
-  return Math.abs(hundredths / 100 - value) < 1e-8 ? hundredths : null;
-}
 
 function eventDate(request, status) {
   const events = Array.isArray(request.statusHistory)

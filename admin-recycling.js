@@ -1,8 +1,8 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
+import { maximumWeightKg, validWeight, balanced } from './recycling-rules.js';
 
 const pageSize = 15;
-const maximumWeightKg = 10000;
 const statuses = ['COLLECTED', 'AWAITING_PAYMENT', 'PAID', 'COMPLETED'];
 export const adminRecyclingQuerySchema = z.object({
   search: z.string().trim().max(100).default(''),
@@ -15,8 +15,6 @@ export const adminRecyclingQuerySchema = z.object({
 }).strict().refine((query) => !query.from || !query.to || query.from <= query.to, 'Invalid date range');
 
 function response(res, data) { res.set('Cache-Control', 'private, no-store'); return res.json({ success: true, data }); }
-function validWeight(value) { return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= maximumWeightKg && Math.abs(Math.round(value * 100) / 100 - value) < 1e-8; }
-function balanced(category) { return ['PENDING', 'PROCESSED'].includes(category.processingStatus) && validWeight(category.actualWeight) && validWeight(category.recyclableWeight) && validWeight(category.nonRecyclableWeight) && Math.round(category.recyclableWeight * 100) + Math.round(category.nonRecyclableWeight * 100) === Math.round(category.actualWeight * 100); }
 export function summarizeAdminRecycling(records) {
   let collected = 0; let recyclable = 0; let nonRecyclable = 0; let processed = 0;
   const categoryTotals = new Map(); const months = new Map();

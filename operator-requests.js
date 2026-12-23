@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { maxCategories, maxWeight, maxPrice, twoDecimals } from './pickup-requests.js';
+import { toHundredths, validWeight, balanced } from './recycling-rules.js';
 
 export const operatorRequestStatuses = [
   'REQUESTED', 'APPROVED', 'SCHEDULED', 'COLLECTED', 'AWAITING_PAYMENT',
@@ -28,6 +29,18 @@ export const operatorWeightBodySchema = z.object({
     'Each category must be recorded exactly once',
   ),
 }).strict();
+
+const recyclingWeightSchema = z.number().refine(validWeight, 'Use a non-negative weight with up to two decimal places');
+export const operatorRecyclingBodySchema = z.object({
+  categoryIndex: z.number().int().min(0).max(maxCategories - 1),
+  recyclableWeight: recyclingWeightSchema,
+  nonRecyclableWeight: recyclingWeightSchema,
+}).strict();
+
+function canRecordRecycling(request) {
+  return request.status === 'PAID' && request.paymentStatus === 'PAID' &&
+    Array.isArray(request.categories) && request.categories.length > 0 && request.categories.length <= maxCategories;
+}
 
 function canRecordWeights(request) {
   return request.status === 'COLLECTED' && request.paymentStatus === 'UNPAID' &&
@@ -91,6 +104,10 @@ function requestSummary(request, includeDetail = false) {
       categoryName: category.categoryName ?? 'Waste category',
       estimatedWeight: category.estimatedWeight,
       ...(typeof category.actualWeight === 'number' ? { actualWeight: category.actualWeight } : {}),
+      recyclableWeight: category.recyclableWeight,
+      nonRecyclableWeight: category.nonRecyclableWeight,
+      processingStatus: category.processingStatus,
+      ...(includeDetail ? { processedAt: category.processedAt } : {}),
     })),
     pickup: {
       address: request.pickup?.address ?? '',
@@ -117,6 +134,7 @@ function requestSummary(request, includeDetail = false) {
       .sort((a, b) => a.at.getTime() - b.at.getTime());
     result.collectionDate = request.collectionDate ?? null;
     result.weightRecording = { allowed: canRecordWeights(request), maxWeight };
+    result.recyclingRecording = { allowed: canRecordRecycling(request) };
   }
   return result;
 }
@@ -178,6 +196,8 @@ export async function getOperatorRequest(req, res) {
     { projection: {
       requestNumber: 1, 'customer.name': 1, 'categories.categoryName': 1,
       'categories.estimatedWeight': 1, 'categories.actualWeight': 1,
+      'categories.recyclableWeight': 1, 'categories.nonRecyclableWeight': 1,
+      'categories.processingStatus': 1, 'categories.processedAt': 1,
       'pickup.contactName': 1, 'pickup.phone': 1, 'pickup.address': 1,
       'pickup.serviceAreaName': 1, 'pickup.preferredDate': 1, 'pickup.preferredTime': 1,
       'pickup.scheduledDate': 1, 'pickup.scheduledTime': 1, 'pickup.instructions': 1,
@@ -267,6 +287,69 @@ export async function recordOperatorWeights(req, res) {
   );
   if (!updated) {
     return await requests.findOne(assigned, { projection: { _id: 1 } }) ? conflict() : notFound(res);
+  }
+  return privateResponse(res, requestSummary(updated, true));
+}
+
+// Process one category per submission. The final balanced category completes the request.
+export async function recordOperatorRecycling(req, res) {
+  const number = requestNumberSchema.safeParse(req.params.requestNumber);
+  if (!number.success) return invalid(res, 'Invalid request number');
+  const parsed = operatorRecyclingBodySchema.safeParse(req.body);
+  if (!parsed.success) return invalid(res, 'Enter non-negative numeric recycling weights with up to two decimal places');
+  if (mongoose.connection.readyState !== 1)
+    return res.status(503).json({ success: false, message: 'Database unavailable' });
+
+  const requests = mongoose.connection.db.collection('collectionRequests');
+  const assigned = operatorAssignedFilter(req.operatorId, number.data);
+  const current = await requests.findOne(assigned);
+  if (!current) return notFound(res);
+  const conflict = (message) => res.status(409).json({ success: false, message });
+  if (!canRecordRecycling(current))
+    return conflict('Recycling can only be recorded for a paid request awaiting processing.');
+
+  const { categoryIndex, recyclableWeight, nonRecyclableWeight } = parsed.data;
+  const category = current.categories[categoryIndex];
+  if (!category) return invalid(res, 'Invalid waste category');
+  if (category.processingStatus === 'PROCESSED') return conflict('This category has already been processed.');
+  if (category.processingStatus != null && category.processingStatus !== 'PENDING')
+    return conflict('This category has an invalid processing status. Contact an Administrator.');
+  const actual = toHundredths(category.actualWeight);
+  if (actual === null) return conflict('A valid actual collected weight is required before recycling.');
+  const recyclable = toHundredths(recyclableWeight);
+  const nonRecyclable = toHundredths(nonRecyclableWeight);
+  if (recyclable + nonRecyclable !== actual)
+    return invalid(res, 'Recyclable and non-recyclable weights must add up to the actual collected weight.');
+  if ((category.recyclableWeight != null && toHundredths(category.recyclableWeight) !== recyclable) ||
+      (category.nonRecyclableWeight != null && toHundredths(category.nonRecyclableWeight) !== nonRecyclable))
+    return conflict('Previously recorded recycling weights cannot be changed.');
+
+  const processed = { ...category, recyclableWeight: recyclable / 100, nonRecyclableWeight: nonRecyclable / 100, processingStatus: 'PROCESSED' };
+  const complete = current.categories.every((line, index) => {
+    const candidate = index === categoryIndex ? processed : line;
+    return candidate?.processingStatus === 'PROCESSED' && balanced(candidate);
+  });
+  const at = new Date();
+  const prefix = `categories.${categoryIndex}`;
+  const updated = await requests.findOneAndUpdate(
+    { ...assigned, status: 'PAID', paymentStatus: 'PAID', categories: current.categories },
+    {
+      $set: {
+        [`${prefix}.recyclableWeight`]: processed.recyclableWeight,
+        [`${prefix}.nonRecyclableWeight`]: processed.nonRecyclableWeight,
+        [`${prefix}.processingStatus`]: 'PROCESSED',
+        [`${prefix}.processedAt`]: at,
+        [`${prefix}.processedBy`]: req.operatorId,
+        updatedAt: at,
+        ...(complete ? { status: 'COMPLETED' } : {}),
+      },
+      ...(complete ? { $push: { statusHistory: { previousStatus: 'PAID', status: 'COMPLETED', at, actorId: req.operatorId } } } : {}),
+    },
+    { returnDocument: 'after' },
+  );
+  if (!updated) {
+    return await requests.findOne(assigned, { projection: { _id: 1 } })
+      ? conflict('The recycling record has changed. Refresh and try again.') : notFound(res);
   }
   return privateResponse(res, requestSummary(updated, true));
 }
