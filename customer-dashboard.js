@@ -103,7 +103,7 @@ export function requireRole(requiredRole) {
       return res
         .status(401)
         .json({ success: false, message: 'Session expired' });
-    const userRole = user.role ?? 'customer';
+    const userRole = user.role;
     if (
       userRole !== requiredRole ||
       user.active === false ||
