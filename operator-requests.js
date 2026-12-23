@@ -83,7 +83,7 @@ function requestSummary(request, includeDetail = false) {
       preferredTime: request.pickup?.preferredTime ?? null,
       scheduledDate: request.pickup?.scheduledDate ?? null,
       scheduledTime: request.pickup?.scheduledTime ?? null,
-      ...(includeDetail ? { instructions: request.pickup?.instructions ?? '' } : {}),
+      ...(includeDetail ? { contactName: request.pickup?.contactName ?? '', instructions: request.pickup?.instructions ?? '' } : {}),
     },
     status: request.status,
     operator: request.operator ? { name: request.operator.name, assignedAt: request.operator.assignedAt ?? null } : null,
@@ -92,8 +92,9 @@ function requestSummary(request, includeDetail = false) {
   };
   if (includeDetail) {
     result.timeline = history
-      .filter((event) => operatorRequestStatuses.includes(event?.status) && event?.at instanceof Date)
-      .map((event) => ({ status: event.status, at: event.at }));
+      .filter((event) => operatorRequestStatuses.includes(event?.status) && event?.at instanceof Date && Number.isFinite(event.at.getTime()))
+      .map((event) => ({ status: event.status, at: event.at }))
+      .sort((a, b) => a.at.getTime() - b.at.getTime());
     result.collectionDate = request.collectionDate ?? null;
   }
   return result;
@@ -154,8 +155,13 @@ export async function getOperatorRequest(req, res) {
   const request = await mongoose.connection.db.collection('collectionRequests').findOne(
     operatorAssignedFilter(req.operatorId, parsed.data),
     { projection: {
-      requestNumber: 1, customer: 1, categories: 1, pickup: 1, status: 1,
-      operator: 1, createdAt: 1, statusHistory: 1, collectionDate: 1,
+      requestNumber: 1, 'customer.name': 1, 'categories.categoryName': 1,
+      'categories.estimatedWeight': 1, 'categories.actualWeight': 1,
+      'pickup.contactName': 1, 'pickup.phone': 1, 'pickup.address': 1,
+      'pickup.serviceAreaName': 1, 'pickup.preferredDate': 1, 'pickup.preferredTime': 1,
+      'pickup.scheduledDate': 1, 'pickup.scheduledTime': 1, 'pickup.instructions': 1,
+      status: 1, 'operator.name': 1, 'operator.assignedAt': 1,
+      createdAt: 1, 'statusHistory.status': 1, 'statusHistory.at': 1, collectionDate: 1,
     } },
   );
   if (!request) return notFound(res);
