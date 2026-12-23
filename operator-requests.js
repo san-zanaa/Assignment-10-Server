@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
+import { maxCategories, maxWeight, maxPrice, twoDecimals } from './pickup-requests.js';
 
 export const operatorRequestStatuses = [
   'REQUESTED', 'APPROVED', 'SCHEDULED', 'COLLECTED', 'AWAITING_PAYMENT',
@@ -17,6 +18,21 @@ export const operatorRequestQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10000).default(1),
 }).strict();
 export const operatorCollectBodySchema = z.object({}).strict();
+const actualWeightSchema = z.number().min(0.01).max(maxWeight).refine(twoDecimals, 'Use up to two decimal places');
+export const operatorWeightBodySchema = z.object({
+  weights: z.array(z.object({
+    categoryIndex: z.number().int().min(0).max(maxCategories - 1),
+    actualWeight: actualWeightSchema,
+  }).strict()).min(1).max(maxCategories).refine(
+    (weights) => new Set(weights.map((line) => line.categoryIndex)).size === weights.length,
+    'Each category must be recorded exactly once',
+  ),
+}).strict();
+
+function canRecordWeights(request) {
+  return request.status === 'COLLECTED' && request.paymentStatus === 'UNPAID' &&
+    Array.isArray(request.categories) && request.categories.length > 0 && request.categories.length <= maxCategories;
+}
 
 function privateResponse(res, data) {
   res.set('Cache-Control', 'private, no-store');
@@ -74,7 +90,7 @@ function requestSummary(request, includeDetail = false) {
     categories: (request.categories ?? []).map((category) => ({
       categoryName: category.categoryName ?? 'Waste category',
       estimatedWeight: category.estimatedWeight,
-      ...(includeDetail && typeof category.actualWeight === 'number' ? { actualWeight: category.actualWeight } : {}),
+      ...(typeof category.actualWeight === 'number' ? { actualWeight: category.actualWeight } : {}),
     })),
     pickup: {
       address: request.pickup?.address ?? '',
@@ -100,6 +116,7 @@ function requestSummary(request, includeDetail = false) {
       }))
       .sort((a, b) => a.at.getTime() - b.at.getTime());
     result.collectionDate = request.collectionDate ?? null;
+    result.weightRecording = { allowed: canRecordWeights(request), maxWeight };
   }
   return result;
 }
@@ -164,6 +181,7 @@ export async function getOperatorRequest(req, res) {
       'pickup.contactName': 1, 'pickup.phone': 1, 'pickup.address': 1,
       'pickup.serviceAreaName': 1, 'pickup.preferredDate': 1, 'pickup.preferredTime': 1,
       'pickup.scheduledDate': 1, 'pickup.scheduledTime': 1, 'pickup.instructions': 1,
+      paymentStatus: 1,
       status: 1, 'operator.name': 1, 'operator.assignedAt': 1,
       createdAt: 1, 'statusHistory.status': 1, 'statusHistory.previousStatus': 1, 'statusHistory.at': 1, collectionDate: 1,
     } },
@@ -197,4 +215,58 @@ export async function collectOperatorRequest(req, res) {
     return current ? statusConflict(res) : notFound(res);
   }
   return privateResponse(res, requestSummary(result, true));
+}
+
+// Finalize all category weights against the immutable request snapshots.
+export async function recordOperatorWeights(req, res) {
+  const number = requestNumberSchema.safeParse(req.params.requestNumber);
+  if (!number.success) return invalid(res, 'Invalid request number');
+  const parsed = operatorWeightBodySchema.safeParse(req.body);
+  if (!parsed.success) return invalid(res, 'Enter one positive weight per category, up to 10,000 kg with two decimal places');
+  if (mongoose.connection.readyState !== 1)
+    return res.status(503).json({ success: false, message: 'Database unavailable' });
+
+  const requests = mongoose.connection.db.collection('collectionRequests');
+  const assigned = operatorAssignedFilter(req.operatorId, number.data);
+  const current = await requests.findOne(assigned);
+  if (!current) return notFound(res);
+  const conflict = () => res.status(409).json({ success: false, message: 'Actual weights can only be finalized for an unpaid, collected request. Refresh to check its current details.' });
+  if (!canRecordWeights(current)) return conflict();
+
+  const weights = new Map(parsed.data.weights.map((line) => [line.categoryIndex, line.actualWeight]));
+  if (weights.size !== current.categories.length || current.categories.some((_, index) => !weights.has(index)))
+    return invalid(res, 'Enter actual weight for every requested category');
+
+  const updates = {};
+  let hundredthMinorUnits = 0;
+  for (const [index, category] of current.categories.entries()) {
+    const actualWeight = weights.get(index);
+    if (category.actualWeight != null && category.actualWeight !== actualWeight)
+      return res.status(409).json({ success: false, message: 'Previously recorded weights cannot be changed' });
+    const price = category.unitPrice;
+    if (typeof price !== 'number' || !Number.isFinite(price) || price < 0 || price > maxPrice || !twoDecimals(price))
+      return res.status(409).json({ success: false, message: 'A saved category price is unavailable. Contact an Administrator.' });
+    if (category.actualWeight == null) updates[`categories.${index}.actualWeight`] = actualWeight;
+    hundredthMinorUnits += Math.round(actualWeight * 100) * Math.round(price * 100);
+  }
+  const finalFee = Math.round(hundredthMinorUnits / 100) / 100;
+  if (current.finalFee != null && current.finalFee !== finalFee)
+    return res.status(409).json({ success: false, message: 'The saved final fee conflicts with the recorded weights. Contact an Administrator.' });
+
+  const at = new Date();
+  // Match the snapshots used in the calculation as well as owner and status.
+  // A concurrent submission or change to any category makes this update fail.
+  const updated = await requests.findOneAndUpdate(
+    { ...assigned, status: 'COLLECTED', paymentStatus: 'UNPAID', categories: current.categories,
+      finalFee: current.finalFee ?? null },
+    {
+      $set: { ...updates, finalFee, status: 'AWAITING_PAYMENT', updatedAt: at },
+      $push: { statusHistory: { previousStatus: 'COLLECTED', status: 'AWAITING_PAYMENT', at, actorId: req.operatorId } },
+    },
+    { returnDocument: 'after' },
+  );
+  if (!updated) {
+    return await requests.findOne(assigned, { projection: { _id: 1 } }) ? conflict() : notFound(res);
+  }
+  return privateResponse(res, requestSummary(updated, true));
 }

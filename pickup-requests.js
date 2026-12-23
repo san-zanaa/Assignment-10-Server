@@ -4,12 +4,12 @@ import { z } from 'zod';
 import { identifiers } from './customer-dashboard.js';
 import { isSelectableServiceArea } from './service-area-rules.js';
 
-const maxCategories = 10;
-const maxWeight = 10000;
-const maxPrice = 100000;
+export const maxCategories = 10;
+export const maxWeight = 10000;
+export const maxPrice = 100000;
 const currency = 'BDT';
 const idSchema = z.string().trim().min(1).max(100);
-const twoDecimals = (value) =>
+export const twoDecimals = (value) =>
   Math.abs(value * 100 - Math.round(value * 100)) < 0.000001;
 const pickupSchema = z
   .object({

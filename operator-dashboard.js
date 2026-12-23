@@ -93,6 +93,7 @@ export async function getOperatorDashboard(req, res) {
     categories: (request.categories ?? []).map((category) => ({
       categoryName: category.categoryName,
       estimatedWeight: category.estimatedWeight,
+      actualWeight: category.actualWeight,
     })),
     pickupAddress: request.pickup?.address ?? '',
     pickupDate: request.pickup?.scheduledDate ?? request.pickup?.preferredDate ?? null,
