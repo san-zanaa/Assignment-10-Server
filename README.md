@@ -47,6 +47,10 @@ Today's schedule and dates use the Bangladesh calendar. Actual collected weight 
 
 - `POST /api/operator/requests/:requestNumber/recycling` accepts `{ categoryIndex, recyclableWeight, nonRecyclableWeight }`. The request and payment must both be `PAID`, the Operator must own the assignment, and the two non-negative weights must exactly match the saved actual weight in integer hundredths. Each category is processed once, with actor and timestamp recorded. The request remains `PAID` during partial processing and becomes `COMPLETED` only when every category is processed and balanced. Status and category snapshot conditions prevent duplicate or concurrent writes.
 
+## Operator profile
+
+`GET /api/operator/profile` returns the authenticated active Operator's name, email, ID, existing image, creation date and account status from the Better Auth user record. `PATCH /api/operator/profile` accepts only `{ name }` (trimmed, 2–100 characters), using the same name validation as Admin Operator Management. The verified session identity and active Operator filter are used for both reads and writes. Query IDs and extra fields are rejected. Phone and assigned service area are not modeled on the current Operator account, and profile image upload is unavailable.
+
 ## Operator collection history
 
 `GET /api/operator/history?search=&category=&status=ALL&from=&to=&sort=newest&page=1` returns the verified Operator's collected, awaiting-payment, paid and completed requests, with ten records per page, count and owned category filters. Search covers the request number and customer name/contact snapshot. Date filters use Bangladesh local dates and the actual stored collection date, falling back to the recorded COLLECTED event for older requests. Undated records are listed last and excluded by date filters. The response contains only operational history fields and is private/no-store. The existing pickup index setup includes the operator/status/collection-date index.
