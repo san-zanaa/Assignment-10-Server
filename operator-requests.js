@@ -93,7 +93,11 @@ function requestSummary(request, includeDetail = false) {
   if (includeDetail) {
     result.timeline = history
       .filter((event) => operatorRequestStatuses.includes(event?.status) && event?.at instanceof Date && Number.isFinite(event.at.getTime()))
-      .map((event) => ({ status: event.status, at: event.at }))
+      .map((event) => ({
+        status: event.status,
+        at: event.at,
+        ...(operatorRequestStatuses.includes(event.previousStatus) ? { previousStatus: event.previousStatus } : {}),
+      }))
       .sort((a, b) => a.at.getTime() - b.at.getTime());
     result.collectionDate = request.collectionDate ?? null;
   }
@@ -161,7 +165,7 @@ export async function getOperatorRequest(req, res) {
       'pickup.serviceAreaName': 1, 'pickup.preferredDate': 1, 'pickup.preferredTime': 1,
       'pickup.scheduledDate': 1, 'pickup.scheduledTime': 1, 'pickup.instructions': 1,
       status: 1, 'operator.name': 1, 'operator.assignedAt': 1,
-      createdAt: 1, 'statusHistory.status': 1, 'statusHistory.at': 1, collectionDate: 1,
+      createdAt: 1, 'statusHistory.status': 1, 'statusHistory.previousStatus': 1, 'statusHistory.at': 1, collectionDate: 1,
     } },
   );
   if (!request) return notFound(res);
@@ -177,25 +181,20 @@ export async function collectOperatorRequest(req, res) {
     return res.status(503).json({ success: false, message: 'Database unavailable' });
 
   const requestFilter = operatorAssignedFilter(req.operatorId, parsed.data);
-  const current = await mongoose.connection.db.collection('collectionRequests').findOne(
-    requestFilter,
-    { projection: { status: 1 } },
-  );
-  if (!current) return notFound(res);
-  if (!canOperatorCollect(current.status)) return statusConflict(res);
-
+  const requests = mongoose.connection.db.collection('collectionRequests');
   const at = new Date();
   const filter = operatorCollectionFilter(req.operatorId, parsed.data);
-  const result = await mongoose.connection.db.collection('collectionRequests').findOneAndUpdate(
+  const result = await requests.findOneAndUpdate(
     filter,
     {
       $set: { status: 'COLLECTED', collectionDate: at, updatedAt: at },
-      $push: { statusHistory: { status: 'COLLECTED', at, actorId: req.operatorId } },
+      $push: { statusHistory: { previousStatus: filter.status, status: 'COLLECTED', at, actorId: req.operatorId } },
     },
     { returnDocument: 'after' },
   );
   if (!result) {
-    return statusConflict(res);
+    const current = await requests.findOne(requestFilter, { projection: { status: 1 } });
+    return current ? statusConflict(res) : notFound(res);
   }
   return privateResponse(res, requestSummary(result, true));
 }
