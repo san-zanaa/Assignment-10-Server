@@ -86,7 +86,7 @@ export function requireRole(requiredRole) {
         .collection('user')
         .findOne(
           { _id: { $in: userIds } },
-          { projection: { role: 1, active: 1, banned: 1, name: 1, email: 1 } }
+          { projection: { role: 1, active: 1, banned: 1, name: 1, email: 1, image: 1 } }
         ),
       db
         .collection('session')
@@ -115,17 +115,19 @@ export function requireRole(requiredRole) {
 
     req.authUserId = payload.sub;
     req.authRole = requiredRole;
-    req.authProfile = { name: user.name, email: user.email };
+    req.authProfile = { name: user.name, email: user.email, image: user.image, active: user.active };
     if (requiredRole === 'customer') {
       req.customerId = payload.sub;
       req.customerProfile = req.authProfile;
     }
+    if (requiredRole === 'operator') req.operatorId = payload.sub;
     if (requiredRole === 'admin') req.adminId = payload.sub;
     return next();
   };
 }
 
 export const requireCustomer = requireRole('customer');
+export const requireOperator = requireRole('operator');
 export const requireAdmin = requireRole('admin');
 
 // Read contracts for the domain collections. No collections or sample data are

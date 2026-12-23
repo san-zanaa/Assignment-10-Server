@@ -3,7 +3,8 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
-import { requireAdmin, requireCustomer, customerDashboard } from './customer-dashboard.js';
+import { requireAdmin, requireCustomer, requireOperator, customerDashboard } from './customer-dashboard.js';
+import { getOperatorDashboard } from './operator-dashboard.js';
 import { pickupOptions, createPickupRequest } from './pickup-requests.js';
 import { listCustomerRequests, getCustomerRequest, cancelCustomerRequest } from './customer-requests.js';
 import { listCustomerPayments } from './customer-payments.js';
@@ -71,6 +72,7 @@ app.get('/api/ready', (_req, res) => {
 });
 
 app.get('/api/customer/dashboard', requireCustomer, customerDashboard);
+app.get('/api/operator/dashboard', requireOperator, getOperatorDashboard);
 app.get('/api/customer/pickup-options', requireCustomer, pickupOptions);
 app.post('/api/customer/requests', requireCustomer, createPickupRequest);
 app.get('/api/customer/requests', requireCustomer, listCustomerRequests);

@@ -30,6 +30,12 @@ Use the same MongoDB database for Next.js Better Auth and Express. Set `BETTER_A
 
 The overview endpoint performs no writes and creates no example or placeholder records.
 
+## Operator dashboard overview
+
+`GET /api/operator/dashboard` returns statistics, today's scheduled pickups, recent assignments, and collection progress for the authenticated Operator. It does not accept an operator ID. The existing Better Auth JWT middleware checks the live session and role, then derives the operator identity from the verified token subject. Every collection query scopes `operator.id` to that identity. The response includes only the profile fields and request summary fields used by the dashboard, and is returned with private no-store caching.
+
+Today's schedule and dates use the Bangladesh calendar. Actual collected weight includes valid numeric actual weights on requests that have reached a collection status. Month-to-date actual weight is attributed using the `COLLECTED` status history timestamp; completed this week uses the `COMPLETED` history timestamp. A daily trend is not returned because the current operator workflow does not provide a complete daily collection history.
+
 ## Customer payment history
 
 `GET /api/customer/payments?search=&status=ALL&from=YYYY-MM-DD&to=YYYY-MM-DD&page=1` returns customer-owned payment summaries and up to ten records per page. Search matches a transaction ID or pickup request number; supported statuses are `UNPAID`, `PENDING`, `PAID`, and `FAILED`. Date bounds use Bangladesh local calendar days. Summary counts cover all of the customer's records; the paid amount includes only `PAID` records with a verified date. The endpoint is read-only, uses the same verified customer middleware and ownership scope as the dashboard, and returns only selected payment fields with private no-store caching.
