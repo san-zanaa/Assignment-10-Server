@@ -1,4 +1,4 @@
-﻿# EcoCycle API (assignment-10-server)
+# EcoCycle API (assignment-10-server)
 
 Express backend for the Next.js frontend in `D:\assignment-10`.
 
@@ -42,6 +42,10 @@ Today's schedule and dates use the Bangladesh calendar. Actual collected weight 
 - `GET /api/operator/requests/:requestNumber` uses both the request number and authenticated `operator.id` in the database lookup. Requests assigned to a different operator return the same not-found response as unknown requests.
 - `POST /api/operator/requests/:requestNumber/collect` accepts an empty JSON object only. The update is conditional on the authenticated operator assignment and current `SCHEDULED` status. It stores the `COLLECTED` status, collection timestamp, and status history event atomically. It cannot set payment, completion, fee, weights, customer, or assignment fields. Actual-weight recording remains outside the current implemented operator workflow.
 - Admin assignment now stores `operator.assignedAt`; older records without that field are presented as unrecorded.
+
+## Operator pickup schedule
+
+`GET /api/operator/schedule?from=YYYY-MM-DD&to=YYYY-MM-DD&status=ALL&upcomingDate=` returns date-range calendar events, a daily upcoming list and five schedule counters. Date bounds use Bangladesh local midnight. Every query is scoped to `operator.id` from the verified Operator session. Calendar ranges are limited to 63 calendar dates, calendar and upcoming items are sorted by scheduled time, and responses are private/no-store. The endpoint is read-only; official schedule changes remain Admin-controlled.
 
 ## Customer payment history
 
