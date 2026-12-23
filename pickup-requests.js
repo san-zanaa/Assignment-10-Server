@@ -73,12 +73,12 @@ export async function pickupOptions(_req, res) {
   const [categories, areas] = await Promise.all([
     db
       .collection('categories')
-      .find({ active: true }, { projection: { name: 1, pricePerKg: 1 } })
+      .find({ active: true }, { projection: { name: 1, pricePerKg: 1, active: 1 } })
       .sort({ name: 1, _id: 1 })
       .toArray(),
     db
       .collection('serviceAreas')
-      .find({ active: true }, { projection: { name: 1 } })
+      .find({ active: true }, { projection: { name: 1, active: 1 } })
       .sort({ name: 1, _id: 1 })
       .toArray(),
   ]);
@@ -210,14 +210,14 @@ export async function createPickupRequest(req, res) {
           },
           active: true,
         },
-        { projection: { name: 1, pricePerKg: 1 } }
+        { projection: { name: 1, pricePerKg: 1, active: 1 } }
       )
       .toArray(),
     db
       .collection('serviceAreas')
       .findOne(
         { _id: { $in: identifiers(details.serviceAreaId) }, active: true },
-        { projection: { name: 1 } }
+        { projection: { name: 1, active: 1 } }
       ),
   ]);
   if (!serviceArea || !isSelectableServiceArea(serviceArea))

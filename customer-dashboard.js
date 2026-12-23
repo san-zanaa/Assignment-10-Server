@@ -53,7 +53,11 @@ export function requireRole(requiredRole) {
         algorithms: ['EdDSA'],
         requiredClaims: ['sub', 'exp', 'iat', 'role', 'sessionId'],
       }));
-    } catch {
+    } catch (error) {
+      if (error?.code === 'ERR_JWKS_TIMEOUT' || error?.code === 'ERR_JOSE_GENERIC' || error instanceof TypeError) {
+        console.error('Authentication key service request failed', { errorType: error.name });
+        return res.status(503).json({ success: false, message: 'Authentication key service unavailable' });
+      }
       return res
         .status(401)
         .json({ success: false, message: 'Invalid or expired token' });

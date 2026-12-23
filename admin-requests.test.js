@@ -51,3 +51,11 @@ test('admin and customer middleware reject unauthenticated requests', async () =
     assert.equal(responseBody.message, 'Authentication required');
   }
 });
+
+test('blank optional dates match an unfiltered list and invalid dates remain rejected', () => {
+  const parsed = adminRequestQuerySchema.parse({ from: '', to: '' });
+  assert.equal(parsed.from, undefined);
+  assert.equal(parsed.to, undefined);
+  assert.equal(adminRequestQuerySchema.safeParse({ from: '', to: '2026-12-23' }).success, true);
+  assert.equal(adminRequestQuerySchema.safeParse({ from: 'invalid' }).success, false);
+});

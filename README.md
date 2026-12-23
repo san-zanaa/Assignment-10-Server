@@ -25,7 +25,7 @@ The command uses Better Auth registration for password hashing and promotes only
 
 `GET /api/customer/dashboard?requestsPage=1&paymentsPage=1` returns customer-owned overview metrics and up to five requests and payments per page. Send a Better Auth JWT as `Authorization: Bearer <token>`. Express verifies the token using the Next.js `/api/auth/jwks` endpoint, checks issuer and audience, confirms the live session and customer role, and scopes every domain query to the verified user ID. Responses are private and uncached.
 
-Use the same MongoDB database for Next.js Better Auth and Express. Set `BETTER_AUTH_URL` to the Next.js origin and, if overriding `JWT_ISSUER` or `JWT_AUDIENCE`, use matching values on both servers. The default audience is `ecocycle-api`. Run both services for the dashboard to load.
+Use the same MongoDB connection and database for Next.js Better Auth and Express. Both accept `MONGODB_URI` (preferred) or `MONGODB_URL`. The API retries an initial database connection failure every five seconds and `/api/ready` reports HTTP 503 until a connection is available. An API health response only confirms that the process is listening. For a deployed frontend, configure its server-only `API_URL` (or `NEXT_PUBLIC_API_URL`) with the reachable Express origin; configure `CLIENT_URL` and `BETTER_AUTH_URL` in Express with the deployed frontend origin. Set `BETTER_AUTH_URL` to the Next.js origin and, if overriding `JWT_ISSUER` or `JWT_AUDIENCE`, use matching values on both servers. The default audience is `ecocycle-api`. Run both services for the dashboard to load.
 
 ### Read contract
 

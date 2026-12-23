@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
+import { optionalDateQuery } from './admin-query.js';
 import { maximumWeightKg, validWeight, balanced } from './recycling-rules.js';
 
 const pageSize = 15;
@@ -8,8 +9,8 @@ export const adminRecyclingQuerySchema = z.object({
   search: z.string().trim().max(100).default(''),
   category: z.string().trim().max(120).default('ALL'),
   processingStatus: z.enum(['ALL', 'PENDING', 'PROCESSED']).default('ALL'),
-  from: z.iso.date().optional(),
-  to: z.iso.date().optional(),
+  from: optionalDateQuery,
+  to: optionalDateQuery,
   sort: z.enum(['date_desc', 'date_asc', 'weight_desc', 'weight_asc']).default('date_desc'),
   page: z.coerce.number().int().min(1).max(10000).default(1),
 }).strict().refine((query) => !query.from || !query.to || query.from <= query.to, 'Invalid date range');

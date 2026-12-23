@@ -1,4 +1,4 @@
-﻿import 'dotenv/config';
+import './environment.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -126,11 +126,14 @@ app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
 });
 
-app.use((error, _req, res, _next) => {
-  const status = error.status >= 400 && error.status < 500 ? error.status : 500;
+app.use((error, req, res, _next) => {
+  const status = error.status >= 400 && error.status < 500 ? error.status : mongoose.connection.readyState !== 1 ? 503 : 500;
+  if (status >= 500) {
+    console.error('API request failed', { method: req.method, route: req.route?.path || 'unknown', status, errorType: error.name });
+  }
   res.status(status).json({
     success: false,
-    message: status === 500 ? 'Internal server error' : 'Invalid request',
+    message: status === 503 ? 'Database unavailable' : status === 500 ? 'Internal server error' : 'Invalid request',
   });
 });
 
@@ -138,15 +141,37 @@ const server = app.listen(port, () => {
   console.log(`EcoCycle API listening on port ${port}`);
 });
 
-if (mongoUri) {
-  mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 })
-    .then(() => console.log('MongoDB connected'))
-    .catch(() => console.error('MongoDB connection failed. Check the URI and network access.'));
-} else {
-  console.warn('MONGODB_URI is missing. Database readiness is unavailable.');
+let retryTimer;
+let stopping = false;
+
+mongoose.connection.on('error', (error) => {
+  // Only log the error category. Driver messages can include connection data.
+  console.error('MongoDB connection error', { errorType: error.name });
+});
+mongoose.connection.on('disconnected', () => {
+  if (!stopping) console.warn('MongoDB disconnected; the API is not ready.');
+});
+
+async function connectDatabase() {
+  if (stopping) return;
+  if (!mongoUri) {
+    console.error('Configure MONGODB_URI or MONGODB_URL before starting the API.');
+    return;
+  }
+  try {
+    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 15000 });
+    console.log('MongoDB connected');
+  } catch (error) {
+    console.error('MongoDB initial connection failed; retrying in 5 seconds.', { errorType: error.name });
+    if (!stopping) retryTimer = setTimeout(connectDatabase, 5000);
+  }
 }
 
+void connectDatabase();
+
 async function shutdown() {
+  stopping = true;
+  clearTimeout(retryTimer);
   server.close();
   await mongoose.disconnect();
 }

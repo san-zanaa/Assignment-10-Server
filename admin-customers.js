@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
+import { optionalDateQuery } from './admin-query.js';
 import { buildCustomerImpact } from './customer-recycling-impact.js';
 import { identifiers } from './customer-dashboard.js';
 
@@ -8,8 +9,8 @@ const safeId = z.string().trim().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 export const adminCustomerQuerySchema = z.object({
   search: z.string().trim().max(100).default(''),
   status: z.enum(['ALL', 'ACTIVE', 'INACTIVE', 'BANNED']).default('ALL'),
-  from: z.iso.date().optional(),
-  to: z.iso.date().optional(),
+  from: optionalDateQuery,
+  to: optionalDateQuery,
   sort: z.enum(['newest', 'oldest', 'name_asc', 'name_desc']).default('newest'),
   page: z.coerce.number().int().min(1).max(10000).default(1),
 }).strict().refine((query) => !query.from || !query.to || query.from <= query.to, 'Invalid registration date range');

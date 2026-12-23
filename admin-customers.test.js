@@ -35,3 +35,11 @@ test('customer management API role middleware rejects anonymous requests', async
   await requireAdmin({ get: () => undefined }, res, () => assert.fail('next must not run'));
   assert.equal(statusCode, 401);
 });
+
+test('blank optional dates match an unfiltered list and invalid dates remain rejected', () => {
+  const parsed = adminCustomerQuerySchema.parse({ from: '', to: '' });
+  assert.equal(parsed.from, undefined);
+  assert.equal(parsed.to, undefined);
+  assert.equal(adminCustomerQuerySchema.safeParse({ from: '', to: '2026-12-23' }).success, true);
+  assert.equal(adminCustomerQuerySchema.safeParse({ from: 'invalid' }).success, false);
+});

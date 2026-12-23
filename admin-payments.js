@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
+import { optionalDateQuery } from './admin-query.js';
 import { identifiers } from './customer-dashboard.js';
 
 const pageSize = 15;
@@ -7,8 +8,8 @@ export const adminPaymentQuerySchema = z.object({
   search: z.string().trim().max(100).default(''),
   status: z.enum(['ALL', 'UNPAID', 'PENDING', 'PAID', 'FAILED']).default('ALL'),
   method: z.string().trim().max(60).default('ALL'),
-  from: z.iso.date().optional(),
-  to: z.iso.date().optional(),
+  from: optionalDateQuery,
+  to: optionalDateQuery,
   sort: z.enum(['date_desc', 'date_asc', 'amount_desc', 'amount_asc']).default('date_desc'),
   page: z.coerce.number().int().min(1).max(10000).default(1),
 }).strict().refine((query) => !query.from || !query.to || query.from <= query.to, 'Invalid date range');

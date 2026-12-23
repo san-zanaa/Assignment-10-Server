@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
+import { optionalDateQuery } from './admin-query.js';
 import { identifiers } from './customer-dashboard.js';
 
 export const requestStatuses = [
@@ -27,8 +28,8 @@ export const adminRequestQuerySchema = z
     status: z.enum(['ALL', ...requestStatuses]).default('ALL'),
     category: z.string().trim().max(120).default(''),
     serviceArea: z.string().trim().max(120).default(''),
-    from: z.iso.date().optional(),
-    to: z.iso.date().optional(),
+    from: optionalDateQuery,
+    to: optionalDateQuery,
     sort: z.enum(['newest', 'oldest']).default('newest'),
     page: z.coerce.number().int().min(1).max(10000).default(1),
   })
