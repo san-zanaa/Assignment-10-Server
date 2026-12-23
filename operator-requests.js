@@ -132,7 +132,9 @@ function requestSummary(request, includeDetail = false) {
         ...(operatorRequestStatuses.includes(event.previousStatus) ? { previousStatus: event.previousStatus } : {}),
       }))
       .sort((a, b) => a.at.getTime() - b.at.getTime());
-    result.collectionDate = request.collectionDate ?? null;
+    result.collectionDate = request.collectionDate instanceof Date && Number.isFinite(request.collectionDate.getTime())
+      ? request.collectionDate
+      : history.findLast((event) => event?.status === 'COLLECTED' && event.at instanceof Date && Number.isFinite(event.at.getTime()))?.at ?? null;
     result.weightRecording = { allowed: canRecordWeights(request), maxWeight };
     result.recyclingRecording = { allowed: canRecordRecycling(request) };
   }

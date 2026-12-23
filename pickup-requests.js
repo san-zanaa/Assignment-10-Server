@@ -109,6 +109,10 @@ async function ensureRequestIndexes(collection) {
   indexesPromise ??= collection
     .createIndexes([
       {
+        key: { 'operator.id': 1, status: 1, collectionDate: -1, _id: -1 },
+        name: 'operator_collection_history',
+      },
+      {
         key: { customerId: 1, createdAt: -1, _id: -1 },
         name: 'customer_request_history',
       },

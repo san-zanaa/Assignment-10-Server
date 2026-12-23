@@ -47,6 +47,10 @@ Today's schedule and dates use the Bangladesh calendar. Actual collected weight 
 
 - `POST /api/operator/requests/:requestNumber/recycling` accepts `{ categoryIndex, recyclableWeight, nonRecyclableWeight }`. The request and payment must both be `PAID`, the Operator must own the assignment, and the two non-negative weights must exactly match the saved actual weight in integer hundredths. Each category is processed once, with actor and timestamp recorded. The request remains `PAID` during partial processing and becomes `COMPLETED` only when every category is processed and balanced. Status and category snapshot conditions prevent duplicate or concurrent writes.
 
+## Operator collection history
+
+`GET /api/operator/history?search=&category=&status=ALL&from=&to=&sort=newest&page=1` returns the verified Operator's collected, awaiting-payment, paid and completed requests, with ten records per page, count and owned category filters. Search covers the request number and customer name/contact snapshot. Date filters use Bangladesh local dates and the actual stored collection date, falling back to the recorded COLLECTED event for older requests. Undated records are listed last and excluded by date filters. The response contains only operational history fields and is private/no-store. The existing pickup index setup includes the operator/status/collection-date index.
+
 ## Operator pickup schedule
 
 `GET /api/operator/schedule?from=YYYY-MM-DD&to=YYYY-MM-DD&status=ALL&upcomingDate=` returns date-range calendar events, a daily upcoming list and five schedule counters. Date bounds use Bangladesh local midnight. Every query is scoped to `operator.id` from the verified Operator session. Calendar ranges are limited to 63 calendar dates, calendar and upcoming items are sorted by scheduled time, and responses are private/no-store. The endpoint is read-only; official schedule changes remain Admin-controlled.
