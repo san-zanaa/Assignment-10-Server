@@ -66,6 +66,7 @@ import {
   ensureStripePaymentIndexes,
 } from './stripe-payments.js';
 import { stripeStartupStatus } from './stripe-config.js';
+import { emailEnvironment, ensureEmailDeliveryIndexes } from './email-notifications.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -76,6 +77,9 @@ const stripeStatus = stripeStartupStatus();
 if (stripeStatus.missing.length)
   console.warn('Stripe test integration is incomplete.', { missing: stripeStatus.missing });
 else console.log('Stripe integration is restricted to test mode.');
+const emailStatus = emailEnvironment();
+if (!emailStatus.configured)
+  console.warn('Transactional email is not configured.', { missing: [...(!emailStatus.apiKey ? ['RESEND_API_KEY'] : []), ...(!emailStatus.from ? ['EMAIL_FROM'] : [])] });
 
 app.use(helmet());
 app.use(cors({ origin: clientUrl, credentials: true }));
@@ -211,6 +215,11 @@ async function connectDatabase() {
   try {
     await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 15000 });
     await ensureStripePaymentIndexes(mongoose.connection.db);
+    try {
+      await ensureEmailDeliveryIndexes(mongoose.connection.db.collection('emailDeliveryLogs'));
+    } catch (error) {
+      console.error('Email delivery indexes are unavailable; email dispatch will fail closed.', { errorType: error.name });
+    }
     console.log('MongoDB connected');
   } catch (error) {
     console.error('MongoDB initial connection failed; retrying in 5 seconds.', { errorType: error.name });

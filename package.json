@@ -6,8 +6,8 @@
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js",
-    "check": "node --check index.js && node --check seed-admin.js && node --check seed-demo.js && node --check demo-data.js && node --check notifications.js && node --check notifications.test.js && node --check pickup-requests.js && node --check admin-requests.js && node --check customer-requests.js && node --check operator-requests.js && node --check stripe-config.js && node --check stripe-payments.js && node --check stripe-payments.test.js",
-    "test": "node --test notifications.test.js stripe-payments.test.js",
+    "check": "node --check index.js && node --check seed-admin.js && node --check seed-demo.js && node --check demo-data.js && node --check notifications.js && node --check notifications.test.js && node --check email-templates.js && node --check email-notifications.js && node --check email-notifications.test.js && node --check pickup-requests.js && node --check admin-requests.js && node --check customer-requests.js && node --check operator-requests.js && node --check stripe-config.js && node --check stripe-payments.js && node --check stripe-payments.test.js",
+    "test": "node --test notifications.test.js email-notifications.test.js stripe-payments.test.js",
     "seed:admin": "node seed-admin.js",
     "seed:demo": "node seed-demo.js"
   },
@@ -25,6 +25,7 @@
     "jose": "^6.3.1",
     "mongodb": "^8.0.0",
     "mongoose": "^9.13.6",
+    "resend": "^6.51.2",
     "stripe": "^23.4.0",
     "zod": "^4.6.7"
   }

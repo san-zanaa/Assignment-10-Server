@@ -10,6 +10,7 @@ import {
   markNotificationRead,
   notificationQuerySchema,
   notificationUserId,
+  notifyRecipients,
   unreadNotificationCount,
 } from './notifications.js';
 
@@ -41,6 +42,22 @@ test('notification documents use MongoDB user references and stable metadata', (
   assert.equal(notification.isDemo, false);
   assert.equal(notification.createdAt, createdAt);
   assert.equal(String(notificationUserId('legacy-user-id')), 'legacy-user-id');
+});
+
+test('successful notification event dispatch also queues role-scoped transactional email', async () => {
+  const calls = [];
+  const notifications = {
+    async createIndexes() { return []; },
+    async bulkWrite(operations) { calls.push({ kind: 'in-app', operations }); },
+  };
+  const db = { collection(name) { assert.equal(name, 'notifications'); return notifications; } };
+  const event = { type: 'OPERATOR_ASSIGNED', title: 'New pickup assigned', message: 'A pickup was assigned.', eventKey: 'assignment:request-123', request: { requestNumber: 'ECO-123' } };
+  await notifyRecipients(db, [{ id: 'operator-123', role: 'operator' }], event, {
+    emailDispatcher: async (_db, recipients, deliveredEvent) => calls.push({ kind: 'email', recipients, event: deliveredEvent }),
+  });
+  assert.deepEqual(calls.map((call) => call.kind), ['in-app', 'email']);
+  assert.deepEqual(calls[1].recipients, [{ id: 'operator-123', role: 'operator' }]);
+  assert.equal(calls[1].event.eventKey, event.eventKey);
 });
 
 test('notification pagination is bounded and rejects unsupported query parameters', () => {

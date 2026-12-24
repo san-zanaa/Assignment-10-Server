@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { identifiers } from './identifiers.js';
+import { deliverNotificationEmails } from './email-notifications.js';
 
 export const notificationTypes = [
   'REQUEST_SUBMITTED', 'REQUEST_APPROVED', 'REQUEST_REJECTED',
@@ -75,7 +76,7 @@ export async function createNotifications(db, notifications) {
   }
 }
 
-export async function notifyRecipients(db, recipients, event) {
+export async function notifyRecipients(db, recipients, event, { emailDispatcher = deliverNotificationEmails, emailOptions } = {}) {
   const unique = new Map();
   for (const recipient of recipients) {
     if (!recipient?.id || !['customer', 'operator', 'admin'].includes(recipient.role)) continue;
@@ -94,6 +95,11 @@ export async function notifyRecipients(db, recipients, event) {
     }));
   }
   await createNotifications(db, [...unique.values()]);
+  try {
+    await emailDispatcher(db, [...unique.values()].map((notification) => ({ id: notification.recipientId, role: notification.recipientRole })), event, emailOptions);
+  } catch (error) {
+    console.error('Transactional email dispatch failed', { errorType: error?.name || 'UnknownError', eventType: event.type });
+  }
 }
 
 export async function notifyAdministrators(db, event) {
