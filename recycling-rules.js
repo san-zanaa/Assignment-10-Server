@@ -1,6 +1,4 @@
-import { maxWeight } from './pickup-requests.js';
-
-export const maximumWeightKg = maxWeight;
+export const maximumWeightKg = 10000;
 
 export function toHundredths(value) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > maximumWeightKg)

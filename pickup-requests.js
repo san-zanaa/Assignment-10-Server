@@ -2,10 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { identifiers } from './customer-dashboard.js';
+import { maximumWeightKg as maxWeight } from './recycling-rules.js';
 import { isSelectableServiceArea } from './service-area-rules.js';
 
 export const maxCategories = 10;
-export const maxWeight = 10000;
+export { maxWeight };
 export const maxPrice = 100000;
 const currency = 'BDT';
 const idSchema = z.string().trim().min(1).max(100);
@@ -287,6 +288,7 @@ export async function createPickupRequest(req, res) {
       instructions: details.instructions,
     },
     status: 'REQUESTED',
+    statusHistory: [{ status: 'REQUESTED', at: now, actorId: req.customerId }],
     paymentStatus: 'UNPAID',
     createdAt: now,
     updatedAt: now,

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { requestTimeline } from './request-history.js';
 import { z } from 'zod';
 import { optionalDateQuery } from './admin-query.js';
 import { identifiers } from './customer-dashboard.js';
@@ -277,9 +278,7 @@ export async function getAdminRequest(req, res) {
       preferredAt: request.pickup?.preferredAt,
       scheduledAt: request.pickup?.scheduledAt,
     },
-    timeline: (request.statusHistory ?? [])
-      .filter((event) => requestStatuses.includes(event?.status) && event?.at instanceof Date)
-      .map((event) => ({ status: event.status, at: event.at })),
+    timeline: requestTimeline(request, requestStatuses).map(({ status, at }) => ({ status, at })),
     rejectionReason: request.status === 'REJECTED' ? request.rejectionReason : undefined,
   });
 }
@@ -402,7 +401,7 @@ export async function assignAdminRequest(req, res) {
   if (!canAdminTransition(current.status, 'assign')) return statusConflict(res);
   const at = new Date();
   const result = await db.collection('collectionRequests').findOneAndUpdate(
-    { ...req.dataScope, requestNumber: number, status: { $in: ['APPROVED', 'SCHEDULED'] } },
+    { ...req.dataScope, requestNumber: number, status: current.status },
     {
       $set: {
         status: 'SCHEDULED',

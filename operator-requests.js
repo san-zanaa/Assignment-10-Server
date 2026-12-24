@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { requestTimeline } from './request-history.js';
 import { z } from 'zod';
 import { calculateFee, maxCategories, maxWeight, maxPrice, twoDecimals } from './pickup-requests.js';
 import { toHundredths, validWeight, balanced } from './recycling-rules.js';
@@ -125,14 +126,7 @@ function requestSummary(request, includeDetail = false) {
     createdAt: request.createdAt,
   };
   if (includeDetail) {
-    result.timeline = history
-      .filter((event) => operatorRequestStatuses.includes(event?.status) && event?.at instanceof Date && Number.isFinite(event.at.getTime()))
-      .map((event) => ({
-        status: event.status,
-        at: event.at,
-        ...(operatorRequestStatuses.includes(event.previousStatus) ? { previousStatus: event.previousStatus } : {}),
-      }))
-      .sort((a, b) => a.at.getTime() - b.at.getTime());
+    result.timeline = requestTimeline(request, operatorRequestStatuses);
     result.collectionDate = request.collectionDate instanceof Date && Number.isFinite(request.collectionDate.getTime())
       ? request.collectionDate
       : history.findLast((event) => event?.status === 'COLLECTED' && event.at instanceof Date && Number.isFinite(event.at.getTime()))?.at ?? null;

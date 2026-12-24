@@ -48,6 +48,8 @@ const detailProjection = {
   'categories.recyclableWeight': 1,
   'categories.nonRecyclableWeight': 1,
   'pickup.contactName': 1,
+  'pickup.scheduledDate': 1,
+  'pickup.scheduledTime': 1,
   'pickup.phone': 1,
   'pickup.instructions': 1,
   'operator.name': 1,

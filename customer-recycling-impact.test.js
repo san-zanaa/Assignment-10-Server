@@ -60,6 +60,7 @@ test('impact totals include completed paid records with balanced processed weigh
     }),
   ]);
 
+  assert.equal(impact.processedCategories, 1);
   assert.deepEqual(impact.summary, {
     totalCollectedWeight: 2,
     recyclableWeight: 1.1,

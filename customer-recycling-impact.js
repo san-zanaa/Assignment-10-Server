@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { identifiers } from './customer-dashboard.js';
+import { identifiers } from './identifiers.js';
 import { toHundredths } from './recycling-rules.js';
 const recentLimit = 30;
 const monthFormatter = new Intl.DateTimeFormat('en-CA', {
@@ -37,6 +37,7 @@ export function buildCustomerImpact(requests) {
   let totalRecyclable = 0;
   let totalNonRecyclable = 0;
   let completedCollections = 0;
+  let processedCategories = 0;
   const categories = new Map();
   const months = new Map();
   const recentRecords = [];
@@ -72,6 +73,7 @@ export function buildCustomerImpact(requests) {
     if (lines.some((line) => line === null)) continue;
 
     completedCollections += 1;
+    processedCategories += lines.length;
     const collectedAt = eventDate(request, 'COLLECTED');
     const completedAt = eventDate(request, 'COMPLETED');
     const month = monthKey(completedAt);
@@ -132,6 +134,7 @@ export function buildCustomerImpact(requests) {
           : 0,
       completedCollections,
     },
+    processedCategories,
     categoryBreakdown,
     monthlyRecycling: [...months.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
@@ -157,7 +160,7 @@ function privateResponse(res, data) {
   return res.json({ success: true, data });
 }
 
-export async function getCustomerRecyclingImpact(req, res) {
+export async function loadCustomerImpact(req) {
   const customerFilter = { ...req.dataScope, ...customerRecyclingFilter(req.customerId) };
   const requests = await mongoose.connection.db
     .collection('collectionRequests')
@@ -176,5 +179,9 @@ export async function getCustomerRecyclingImpact(req, res) {
     })
     .toArray();
 
-  return privateResponse(res, buildCustomerImpact(requests));
+  return buildCustomerImpact(requests);
+}
+
+export async function getCustomerRecyclingImpact(req, res) {
+  return privateResponse(res, await loadCustomerImpact(req));
 }

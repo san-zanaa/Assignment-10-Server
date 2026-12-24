@@ -48,6 +48,7 @@ test('pickup options and submission retain the active field in MongoDB projectio
     body: { idempotencyKey: randomUUID(), categories: [{ categoryId: category._id, estimatedWeight: 2 }], contactName: 'Test Customer', phone: '01700000000', serviceAreaId: area._id, address: 'Test service area address', preferredDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10), preferredTime: '12:00' },
   }, result);
   assert.equal(result.statusCode, 201);
+  assert.deepEqual(saved.statusHistory, [{ status: 'REQUESTED', at: saved.createdAt, actorId: 'customer-1' }]);
   assert.equal(saved.categories[0].unitPrice, 12.5);
   assert.equal(saved.estimatedFee, 25);
   assert.equal(saved.pickup.serviceAreaId, area._id);

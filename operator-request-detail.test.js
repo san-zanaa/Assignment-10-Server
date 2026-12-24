@@ -22,6 +22,7 @@ test('operator detail enforces verified role, ownership, and minimal disclosure'
     pickup: { contactName: 'Fixture contact', phone: '+880 1700-000000', instructions: 'At the gate' },
     categories: [{ categoryName: 'Paper', estimatedWeight: 4, unitPrice: 200 }],
     operator: { id: 'operator-a', name: 'Fixture operator', email: 'private-operator@example.test' },
+    createdAt: new Date('2026-12-22T10:00:00Z'),
     statusHistory: [
       { status: 'SCHEDULED', at: new Date('2026-12-24T10:00:00Z'), actorId: 'private' },
       { status: 'APPROVED', at: new Date('2026-12-23T10:00:00Z') },
@@ -67,11 +68,11 @@ test('operator detail enforces verified role, ownership, and minimal disclosure'
   assert.equal(own.body.data.customer.name, 'Fixture customer');
   assert.equal(own.body.data.pickup.contactName, 'Fixture contact');
   assert.equal(own.body.data.pickup.instructions, 'At the gate');
-  assert.deepEqual(own.body.data.timeline.map((event) => event.status), ['APPROVED', 'SCHEDULED']);
+  assert.deepEqual(own.body.data.timeline.map((event) => event.status), ['REQUESTED', 'APPROVED', 'SCHEDULED']);
   assert.equal(own.body.data.customer.email, undefined);
   assert.equal(own.body.data.operator.email, undefined);
   assert.equal(own.body.data.categories[0].unitPrice, undefined);
-  assert.equal(own.body.data.timeline[1].actorId, undefined);
+  assert.equal(own.body.data.timeline[2].actorId, undefined);
   assert.equal((await detail(await token('operator-b', 'operator'), 'ECO-DETAIL')).code, 404);
   assert.equal((await detail(ownerToken, 'ECO-MISSING')).code, 404);
   const missing = await detail(ownerToken, 'ECO-SPARSE');

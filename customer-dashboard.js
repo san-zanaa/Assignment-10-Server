@@ -1,6 +1,9 @@
 import mongoose from 'mongoose';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
+import { loadCustomerImpact } from './customer-recycling-impact.js';
+import { identifiers } from './identifiers.js';
+export { identifiers };
 
 const authUrl = (
   process.env.BETTER_AUTH_URL ||
@@ -31,12 +34,6 @@ const querySchema = z
     paymentsPage: z.coerce.number().int().min(1).max(10000).default(1),
   })
   .strict();
-
-export function identifiers(value) {
-  return mongoose.isObjectIdOrHexString(value)
-    ? [value, new mongoose.Types.ObjectId(value)]
-    : [value];
-}
 
 export function requireRole(requiredRole) {
   return async function requireAuthenticatedRole(req, res, next) {
@@ -149,7 +146,7 @@ export async function customerDashboard(req, res) {
   const { requestsPage, paymentsPage } = parsed.data;
   const owner = { ...req.dataScope, customerId: { $in: identifiers(req.customerId) } };
   const db = mongoose.connection.db;
-  const [requestResults, paymentResults] = await Promise.all([
+  const [requestResults, paymentResults, impact] = await Promise.all([
     db
       .collection('collectionRequests')
       .aggregate([
@@ -202,35 +199,6 @@ export async function customerDashboard(req, res) {
                 },
               },
             ],
-            impact: [
-              {
-                $match: {
-                  status: { $in: ['PAID', 'COMPLETED'] },
-                  paymentStatus: 'PAID',
-                },
-              },
-              { $unwind: '$categories' },
-              {
-                $match: {
-                  'categories.processingStatus': 'PROCESSED',
-                  'categories.recyclableWeight': { $type: 'number', $gte: 0 },
-                  'categories.nonRecyclableWeight': {
-                    $type: 'number',
-                    $gte: 0,
-                  },
-                },
-              },
-              {
-                $group: {
-                  _id: null,
-                  recyclableWeight: { $sum: '$categories.recyclableWeight' },
-                  nonRecyclableWeight: {
-                    $sum: '$categories.nonRecyclableWeight',
-                  },
-                  processedCategories: { $sum: 1 },
-                },
-              },
-            ],
           },
         },
       ])
@@ -273,11 +241,11 @@ export async function customerDashboard(req, res) {
         },
       ])
       .toArray(),
+    loadCustomerImpact(req),
   ]);
   const requests = requestResults[0] ?? {
     counts: [],
     requests: [],
-    impact: [],
   };
   const payments = paymentResults[0] ?? {
     total: [],
@@ -285,7 +253,6 @@ export async function customerDashboard(req, res) {
     payments: [],
   };
   const counts = requests.counts[0];
-  const impact = requests.impact[0];
   res.set('Cache-Control', 'private, no-store');
   return res.json({
     success: true,
@@ -300,9 +267,9 @@ export async function customerDashboard(req, res) {
       paymentPage: paymentsPage,
       totalPayments: payments.total[0]?.count ?? 0,
       impact: {
-        recyclableWeight: impact?.recyclableWeight ?? 0,
-        nonRecyclableWeight: impact?.nonRecyclableWeight ?? 0,
-        processedCategories: impact?.processedCategories ?? 0,
+        recyclableWeight: impact.summary.recyclableWeight,
+        nonRecyclableWeight: impact.summary.nonRecyclableWeight,
+        processedCategories: impact.processedCategories,
       },
     },
   });
