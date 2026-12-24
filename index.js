@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
+import rateLimit from 'express-rate-limit';
 import { requireAdmin, requireCustomer, requireOperator, customerDashboard } from './customer-dashboard.js';
 import { getOperatorDashboard } from './operator-dashboard.js';
 import { collectOperatorRequest, getOperatorRequest, listOperatorRequests, recordOperatorWeights, recordOperatorRecycling } from './operator-requests.js';
@@ -57,14 +58,29 @@ import {
   markNotificationRead,
   unreadNotificationCount,
 } from './notifications.js';
+import {
+  cancelCustomerCheckoutSession,
+  createCustomerCheckoutSession,
+  getCustomerStripePayment,
+  handleStripeWebhook,
+  ensureStripePaymentIndexes,
+} from './stripe-payments.js';
+import { stripeStartupStatus } from './stripe-config.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
 const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
 const mongoUri = process.env.MONGODB_URI || process.env.MONGODB_URL;
 
+const stripeStatus = stripeStartupStatus();
+if (stripeStatus.missing.length)
+  console.warn('Stripe test integration is incomplete.', { missing: stripeStatus.missing });
+else console.log('Stripe integration is restricted to test mode.');
+
 app.use(helmet());
 app.use(cors({ origin: clientUrl, credentials: true }));
+// Stripe verifies the exact bytes it sent. Keep this route ahead of express.json().
+app.post('/api/payments/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), handleStripeWebhook);
 app.use(express.json());
 
 app.get('/', (_req, res) => {
@@ -101,6 +117,16 @@ app.get('/api/customer/requests', requireCustomer, listCustomerRequests);
 app.get('/api/customer/requests/:requestNumber', requireCustomer, getCustomerRequest);
 app.post('/api/customer/requests/:requestNumber/cancel', requireCustomer, cancelCustomerRequest);
 app.get('/api/customer/payments', requireCustomer, listCustomerPayments);
+const paymentInitiationLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many payment attempts. Wait a moment and retry.' },
+});
+app.post('/api/customer/payments/checkout', requireCustomer, paymentInitiationLimit, createCustomerCheckoutSession);
+app.get('/api/customer/payments/:paymentId', requireCustomer, getCustomerStripePayment);
+app.post('/api/customer/payments/:paymentId/cancel', requireCustomer, cancelCustomerCheckoutSession);
 app.get('/api/customer/recycling-impact', requireCustomer, getCustomerRecyclingImpact);
 app.get('/api/customer/notifications', requireCustomer, listNotifications);
 app.get('/api/customer/notifications/unread-count', requireCustomer, unreadNotificationCount);
@@ -184,6 +210,7 @@ async function connectDatabase() {
   }
   try {
     await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 15000 });
+    await ensureStripePaymentIndexes(mongoose.connection.db);
     console.log('MongoDB connected');
   } catch (error) {
     console.error('MongoDB initial connection failed; retrying in 5 seconds.', { errorType: error.name });

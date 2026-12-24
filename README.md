@@ -104,7 +104,26 @@ Both endpoints require the existing customer JWT and live session verification.
 - The server calculates the sum of weight times price using integer hundredths and rounds the total once to the nearest paisa; it snapshots `categoryName`, `unitPrice`, `estimatedWeight`, `notes` and `processingStatus: PENDING`. The request contains `customerId`, authenticated `customer` snapshot, `pickup` contact/address/area/time/instructions, `estimatedFee`, `currency: BDT`, `requestNumber`, `status: REQUESTED`, `paymentStatus: UNPAID` and timestamps.
 - New submissions return HTTP 201 with the saved request ID, request number, status, payment status and estimated fee. Identical replays return HTTP 200 with the original record; conflicting payloads for the same customer and idempotency key return HTTP 409. The first submission ensures unique request-number and customer/idempotency indexes plus the customer history index.
 
-Booking requires active priced categories and service areas in the account's dataset. Payment gateway verification remains a future phase. Recycling processing requires an existing paid request.
+Booking requires active priced categories and service areas in the account's dataset. Recycling processing requires an existing paid request.
+
+## Stripe Checkout sandbox
+
+Stripe is configured in test mode only. Put `STRIPE_SECRET_KEY=sk_test_...` and `STRIPE_WEBHOOK_SECRET=whsec_...` in this backend's ignored `.env`; only the publishable `pk_test_...` belongs in the frontend's ignored `.env.local`. Set the frontend/backend URLs there as well. The service refuses live mode and live secret keys. Missing webhook configuration leaves checkout unavailable and does not alter request status.
+
+Start the backend and forward signed sandbox events with the Stripe CLI:
+
+```sh
+stripe listen --forward-to http://localhost:5000/api/payments/stripe/webhook
+```
+
+Copy the CLI's `whsec_...` into backend `.env` and restart Express. Customer checkout is available for owned, non-demo requests in `AWAITING_PAYMENT`; the server derives the amount from saved `finalFee`. A signed, amount-matching Stripe webhook is the only path that sets the request to `PAID`. Customers can retry failed or expired attempts. On deployment, keep the Stripe webhook pointed at the HTTPS backend and configure the endpoint's signing secret there. Test checkout uses Stripe's sandbox cards and never processes live payments.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| POST | `/api/customer/payments/checkout` | Create or reuse an owned request's sandbox Checkout Session (`requestNumber`) |
+| GET | `/api/customer/payments/:paymentId` | Read owned Stripe attempt and retry eligibility |
+| POST | `/api/customer/payments/:paymentId/cancel` | Expire an owned open Checkout Session |
+| POST | `/api/payments/stripe/webhook` | Verify raw-body Stripe signatures and process idempotent events |
 
 ## Role-based notifications
 

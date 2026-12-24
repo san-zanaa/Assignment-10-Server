@@ -108,6 +108,15 @@ export async function listCustomerPayments(req, res) {
         verifiedAt: 1,
         transactionId: 1,
         providerTransactionId: 1,
+        provider: 1,
+        paymentReference: 1,
+        currency: 1,
+        amountMinor: 1,
+        stripeCheckoutSessionId: 1,
+        stripePaymentIntentId: 1,
+        attemptNumber: 1,
+        webhookEventIds: 1,
+        failureReason: 1,
         paymentMethod: 1,
         providerReference: 1,
       },
@@ -116,6 +125,22 @@ export async function listCustomerPayments(req, res) {
     .skip((query.page - 1) * pageSize)
     .limit(pageSize)
     .toArray();
+
+  const requestNumbers = [...new Set(records.map((payment) => payment.requestNumber).filter(Boolean))];
+  const [requestRows, latestAttempts] = await Promise.all([
+    requestNumbers.length
+      ? mongoose.connection.db.collection('collectionRequests').find(
+        { ...owner, requestNumber: { $in: requestNumbers } },
+        { projection: { requestNumber: 1, status: 1, paymentStatus: 1, activePaymentAttemptId: 1 } },
+      ).toArray()
+      : [],
+    Promise.all(requestNumbers.map((requestNumber) => payments.findOne(
+      { ...owner, requestNumber, provider: 'stripe' },
+      { sort: { attemptNumber: -1, createdAt: -1, _id: -1 }, projection: { _id: 1 } },
+    ))),
+  ]);
+  const requestByNumber = new Map(requestRows.map((request) => [request.requestNumber, request]));
+  const latestByNumber = new Map(requestNumbers.map((requestNumber, index) => [requestNumber, latestAttempts[index]]));
 
   const summary = summaryResults[0] ?? {
     totalPayments: 0,
@@ -144,6 +169,19 @@ export async function listCustomerPayments(req, res) {
       verifiedAt: payment.verifiedAt,
       paymentMethod: payment.paymentMethod,
       providerReference: payment.providerReference,
+      paymentProvider: payment.provider || payment.paymentMethod || 'Not recorded',
+      currency: payment.currency || 'BDT',
+      amountMinor: payment.amountMinor,
+      stripeCheckoutSessionId: payment.stripeCheckoutSessionId,
+      stripePaymentIntentId: payment.stripePaymentIntentId,
+      attemptNumber: payment.attemptNumber,
+      webhookEventIds: Array.isArray(payment.webhookEventIds) ? payment.webhookEventIds : [],
+      failureReason: payment.failureReason,
+      canRetry: payment.status === 'FAILED' && payment.provider === 'stripe' &&
+        requestByNumber.get(payment.requestNumber)?.status === 'AWAITING_PAYMENT' &&
+        requestByNumber.get(payment.requestNumber)?.paymentStatus === 'FAILED' &&
+        !requestByNumber.get(payment.requestNumber)?.activePaymentAttemptId &&
+        String(latestByNumber.get(payment.requestNumber)?._id) === String(payment._id),
     })),
     total,
     page: query.page,

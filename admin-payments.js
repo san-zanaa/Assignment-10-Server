@@ -30,9 +30,19 @@ function safePayment(payment, customer) {
     customer: { name: customer?.name || 'Customer', email: customer?.email || '' },
     amount: typeof payment.amount === 'number' && Number.isFinite(payment.amount) ? payment.amount : 0,
     paymentMethod: typeof payment.paymentMethod === 'string' ? payment.paymentMethod : 'Not recorded',
+    paymentProvider: typeof payment.provider === 'string' ? payment.provider : (typeof payment.paymentMethod === 'string' ? payment.paymentMethod : 'Not recorded'),
     status: ['UNPAID', 'PENDING', 'PAID', 'FAILED'].includes(payment.status) ? payment.status : 'UNPAID',
     createdAt: payment.createdAt,
+    updatedAt: payment.updatedAt,
     verifiedAt: payment.verifiedAt,
+    amountMinor: payment.amountMinor,
+    currency: payment.currency || 'BDT',
+    stripeCheckoutSessionId: payment.stripeCheckoutSessionId,
+    stripePaymentIntentId: payment.stripePaymentIntentId,
+    attemptNumber: payment.attemptNumber,
+    expiresAt: payment.expiresAt,
+    webhookEventIds: Array.isArray(payment.webhookEventIds) ? payment.webhookEventIds : [],
+    failureReason: typeof payment.failureReason === 'string' ? payment.failureReason : undefined,
     providerReference: typeof payment.providerReference === 'string' ? payment.providerReference : undefined,
   };
 }
@@ -60,7 +70,7 @@ export async function listAdminPayments(req, res) {
   }
   if (query.search) {
     const expression = new RegExp(RegExp.escape(query.search), 'i');
-    const alternatives = [{ transactionId: expression }, { providerTransactionId: expression }, { requestNumber: expression }];
+    const alternatives = [{ transactionId: expression }, { providerTransactionId: expression }, { requestNumber: expression }, { stripeCheckoutSessionId: expression }, { stripePaymentIntentId: expression }, { paymentReference: expression }];
     const users = await db.collection('user').find({ ...req.dataScope, $or: [{ name: expression }, { email: expression }] }, { projection: { _id: 1 }, limit: 500 }).toArray();
     if (users.length) alternatives.push({ customerId: { $in: users.flatMap((user) => identifiers(String(user._id))) } });
     if (mongoose.isObjectIdOrHexString(query.search)) alternatives.push({ _id: new mongoose.Types.ObjectId(query.search) });
@@ -85,7 +95,7 @@ export async function listAdminPayments(req, res) {
     ]).toArray(),
     db.collection('collectionRequests').countDocuments({ ...req.dataScope, paymentStatus: 'UNPAID' }),
     payments.distinct('paymentMethod', { ...req.dataScope, paymentMethod: { $type: 'string', $ne: '' } }),
-    payments.find(filter, { projection: { customerId: 1, isDemo: 1, requestNumber: 1, transactionId: 1, providerTransactionId: 1, amount: 1, paymentMethod: 1, status: 1, createdAt: 1, verifiedAt: 1, providerReference: 1 } })
+    payments.find(filter, { projection: { customerId: 1, isDemo: 1, requestId: 1, requestNumber: 1, paymentReference: 1, provider: 1, transactionId: 1, providerTransactionId: 1, stripeCheckoutSessionId: 1, stripePaymentIntentId: 1, amount: 1, amountMinor: 1, currency: 1, paymentMethod: 1, status: 1, attemptNumber: 1, createdAt: 1, updatedAt: 1, verifiedAt: 1, expiresAt: 1, webhookEventIds: 1, failureReason: 1, providerReference: 1 } })
       .sort(query.sort === 'date_asc' ? { createdAt: 1, _id: 1 } : query.sort === 'amount_asc' ? { amount: 1, _id: 1 } : query.sort === 'amount_desc' ? { amount: -1, _id: -1 } : { createdAt: -1, _id: -1 })
       .skip((query.page - 1) * pageSize).limit(pageSize).toArray(),
   ]);
@@ -101,7 +111,7 @@ export async function listAdminPayments(req, res) {
 export async function getAdminPayment(req, res) {
   if (!mongoose.isObjectIdOrHexString(req.params.paymentId)) return res.status(400).json({ success: false, message: 'Invalid payment ID' });
   const db = mongoose.connection.db;
-  const payment = await db.collection('payments').findOne({ ...req.dataScope, _id: new mongoose.Types.ObjectId(req.params.paymentId) }, { projection: { customerId: 1, isDemo: 1, requestNumber: 1, transactionId: 1, providerTransactionId: 1, amount: 1, paymentMethod: 1, status: 1, createdAt: 1, updatedAt: 1, verifiedAt: 1, providerReference: 1 } });
+  const payment = await db.collection('payments').findOne({ ...req.dataScope, _id: new mongoose.Types.ObjectId(req.params.paymentId) }, { projection: { customerId: 1, isDemo: 1, requestId: 1, requestNumber: 1, paymentReference: 1, provider: 1, transactionId: 1, providerTransactionId: 1, stripeCheckoutSessionId: 1, stripePaymentIntentId: 1, amount: 1, amountMinor: 1, currency: 1, paymentMethod: 1, status: 1, attemptNumber: 1, createdAt: 1, updatedAt: 1, verifiedAt: 1, expiresAt: 1, webhookEventIds: 1, failureReason: 1, providerReference: 1 } });
   if (!payment) return res.status(404).json({ success: false, message: 'Payment not found' });
   const [customer, request] = await Promise.all([
     db.collection('user').findOne({ ...req.dataScope, _id: { $in: identifiers(String(payment.customerId ?? '')) } }, { projection: { name: 1, email: 1 } }),

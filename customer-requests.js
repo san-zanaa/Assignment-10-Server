@@ -203,12 +203,23 @@ export async function getCustomerRequest(req, res) {
       { ...ownerFilter(req), requestNumber: request.requestNumber },
       {
         projection: {
-          _id: 0,
+          _id: 1,
           isDemo: 1,
+          transactionId: 1,
+          paymentReference: 1,
           status: 1,
           amount: 1,
+          amountMinor: 1,
+          currency: 1,
+          provider: 1,
+          paymentMethod: 1,
+          stripeCheckoutSessionId: 1,
+          stripePaymentIntentId: 1,
+          attemptNumber: 1,
           createdAt: 1,
           verifiedAt: 1,
+          expiresAt: 1,
+          failureReason: 1,
         },
       }
     )
@@ -227,7 +238,7 @@ export async function getCustomerRequest(req, res) {
         ? request.rejectionReason
         : undefined,
     timeline: requestTimeline(request),
-    payments,
+    payments: payments.map((payment) => ({ ...payment, id: String(payment._id), _id: undefined })),
   });
 }
 
