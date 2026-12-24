@@ -87,8 +87,22 @@ export function isSelectableCategory(record, areaId) {
 
 const categoryFields = {
   name: 1, pricePerKg: 1, active: 1, serviceAreaId: 1,
-  approvedPricePerKg: 1, approvedAt: 1, approvedBy: 1,
+  approvedPricePerKg: 1, approvedAt: 1, approvedBy: 1, collectionFees: 1, isDemo: 1,
 };
+
+function categoriesForArea(categories, areaId) {
+  const available = [];
+  for (const category of categories) {
+    const fee = category.serviceAreaId && String(category.serviceAreaId) === areaId
+      ? category
+      : category.collectionFees?.find(entry => entry.serviceAreaId === areaId);
+    // Demo accounts use their own standalone demo catalogue.
+    const record = fee ? { ...fee, _id: category._id, name: category.name, description: category.description }
+      : category.isDemo === true ? category : null;
+    if (record && isSelectableCategory(record, areaId)) available.push(record);
+  }
+  return available;
+}
 
 export function calculateFee(lines, weightField) {
   const total = lines.reduce((sum, line) =>
@@ -98,10 +112,13 @@ export function calculateFee(lines, weightField) {
 
 export async function pickupOptions(req, res) {
   const db = mongoose.connection.db;
+  const query = z.object({ serviceAreaId: idSchema.optional() }).strict().safeParse(req.query ?? {});
+  if (!query.success) return res.status(400).json({ success: false, message: 'Choose a valid service area.' });
+  const { serviceAreaId: selectedId } = query.data;
   const [categories, areaRecords] = await Promise.all([
     db
       .collection('categories')
-      .find({ ...req.dataScope, active: true }, { projection: { ...categoryFields, description: 1 } })
+      .find(req.dataScope, { projection: { ...categoryFields, description: 1 } })
       .sort({ name: 1, _id: 1 })
       .toArray(),
     db.collection('serviceAreas')
@@ -111,12 +128,10 @@ export async function pickupOptions(req, res) {
   const areas = selectableServiceAreas(areaRecords)
     .filter(isSelectableServiceArea)
     .sort((left, right) => left.displayName.localeCompare(right.displayName, 'en'));
-  const areaIds = new Set(areas.map(serviceAreaId));
-  const available = categories.filter(category =>
-    isSelectableCategory(category) && (!category.serviceAreaId || areaIds.has(String(category.serviceAreaId)))
-  );
-  const globalFees = available.some(category => !category.serviceAreaId);
-  const covered = new Set(available.map(category => String(category.serviceAreaId)));
+  const selected = areas.find(area => serviceAreaId(area) === selectedId);
+  if (selectedId && !selected)
+    return res.status(422).json({ success: false, message: 'This service area is unavailable. Select another area.' });
+  const available = selected ? categoriesForArea(categories, selectedId) : [];
   res.set('Cache-Control', 'private, no-store');
   return res.json({
     success: true,
@@ -130,7 +145,6 @@ export async function pickupOptions(req, res) {
           ...(category.serviceAreaId && { serviceAreaId: String(category.serviceAreaId) }),
         })),
       serviceAreas: areas
-        .filter(area => globalFees || !available.length || covered.has(serviceAreaId(area)))
         .map((area) => ({ id: serviceAreaId(area), name: area.displayName.trim() })),
       currency,
       maxCategories,
@@ -148,16 +162,12 @@ export async function estimatePickupRequest(req, res) {
   const categories = await db.collection('categories').find({
     _id: { $in: parsed.data.categories.flatMap((line) => identifiers(line.categoryId)) },
     ...req.dataScope,
-    active: true,
   }, { projection: categoryFields }).toArray();
   const { serviceAreaId: selectedId } = parsed.data;
-  if (categories.some(category => category.serviceAreaId)) {
-    const areas = await db.collection('serviceAreas').find(req.dataScope).toArray();
-    if (!selectableServiceAreas(areas).some(area => serviceAreaId(area) === selectedId))
-      return res.status(422).json({ success: false, message: 'Choose an available service area for this fee.' });
-  }
-  const catalog = new Map(categories
-    .filter(category => isSelectableCategory(category, selectedId))
+  const areas = await db.collection('serviceAreas').find(req.dataScope).toArray();
+  if (!selectableServiceAreas(areas).some(area => serviceAreaId(area) === selectedId))
+    return res.status(422).json({ success: false, message: 'Choose an available service area for this fee.' });
+  const catalog = new Map(categoriesForArea(categories, selectedId)
     .map(category => [String(category._id), category]));
   if (parsed.data.categories.some((line) => !catalog.has(line.categoryId)))
     return res.status(422).json({ success: false, message: 'One or more waste categories are unavailable or no longer have a configured price. Refresh and choose active categories.' });
@@ -281,7 +291,6 @@ export async function createPickupRequest(req, res) {
             ),
           },
           ...req.dataScope,
-          active: true,
         },
         { projection: categoryFields }
       )
@@ -301,8 +310,7 @@ export async function createPickupRequest(req, res) {
           'The selected service area is no longer available. Choose an active service area.',
       });
   const catalog = new Map(
-    categories
-      .filter(category => isSelectableCategory(category, details.serviceAreaId))
+    categoriesForArea(categories, details.serviceAreaId)
       .map((category) => [String(category._id), category])
   );
   if (details.categories.some((line) => !catalog.has(line.categoryId)))

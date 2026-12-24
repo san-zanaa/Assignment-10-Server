@@ -7,7 +7,7 @@ import { pickupOptions, estimatePickupRequest, createPickupRequest } from './pic
 test('pickup options and submission retain the active field in MongoDB projections', async (t) => {
   const previousDb = mongoose.connection.db;
   t.after(() => { mongoose.connection.db = previousDb; });
-  const category = { _id: 'category-1', name: 'Paper', pricePerKg: 12.5, active: true };
+  const category = { _id: 'category-1', name: 'Paper', pricePerKg: 12.5, active: true, serviceAreaId: 'area-1', approvedPricePerKg: 12.5, approvedAt: new Date(), approvedBy: 'admin-1' };
   const area = { _id: 'area-1', name: 'Test area', active: true };
   let saved;
   function project(record, projection) {
@@ -25,7 +25,6 @@ test('pickup options and submission retain the active field in MongoDB projectio
       const record = name === 'categories' ? category : area;
       return {
         find(filter, { projection }) {
-          if (name === 'categories') assert.equal(filter.active, true);
           const rows = [project(record, projection)];
           return { sort() { return this; }, async toArray() { return rows; } };
         },
@@ -41,8 +40,8 @@ test('pickup options and submission retain the active field in MongoDB projectio
     set() {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; },
   });
   const options = response();
-  await pickupOptions({}, options);
-  assert.deepEqual(options.body.data.categories, [{ id: category._id, name: category.name, pricePerKg: category.pricePerKg }]);
+  await pickupOptions({ query: { serviceAreaId: area._id } }, options);
+  assert.deepEqual(options.body.data.categories, [{ id: category._id, name: category.name, pricePerKg: category.pricePerKg, serviceAreaId: area._id }]);
   assert.deepEqual(options.body.data.serviceAreas, [{ id: area._id, name: area.name }]);
   const result = response();
   await createPickupRequest({
@@ -59,14 +58,11 @@ test('pickup options and submission retain the active field in MongoDB projectio
 test('pickup estimate uses current active database prices and rejects client totals', async (t) => {
   const previousDb = mongoose.connection.db;
   t.after(() => { mongoose.connection.db = previousDb; });
-  const category = { _id: 'category-1', name: 'Paper', pricePerKg: 12.5, active: true };
+  const category = { _id: 'category-1', name: 'Paper', pricePerKg: 12.5, active: true, serviceAreaId: 'area-1', approvedPricePerKg: 12.5, approvedAt: new Date(), approvedBy: 'admin-1' };
   mongoose.connection.db = {
     collection(name) {
-      assert.equal(name, 'categories');
-      return { find: (filter) => ({ toArray: async () => {
-        assert.equal(filter.active, true);
-        return [category];
-      } }) };
+      const rows = name === 'categories' ? [category] : [{ _id: 'area-1', name: 'Mirpur', active: true }];
+      return { find: () => ({ toArray: async () => rows }) };
     },
   };
   const response = () => ({
@@ -75,7 +71,7 @@ test('pickup estimate uses current active database prices and rejects client tot
   });
 
   const result = response();
-  await estimatePickupRequest({ body: { categories: [{ categoryId: category._id, estimatedWeight: 2 }] } }, result);
+  await estimatePickupRequest({ body: { serviceAreaId: 'area-1', categories: [{ categoryId: category._id, estimatedWeight: 2 }] } }, result);
   assert.equal(result.statusCode, 200);
   assert.deepEqual(result.body.data.lines, [{
     categoryId: category._id,
@@ -87,6 +83,25 @@ test('pickup estimate uses current active database prices and rejects client tot
   assert.equal(result.body.data.estimatedFee, 25);
 
   const tampered = response();
-  await estimatePickupRequest({ body: { categories: [{ categoryId: category._id, estimatedWeight: 2, unitPrice: 0.01 }] } }, tampered);
+  await estimatePickupRequest({ body: { serviceAreaId: 'area-1', categories: [{ categoryId: category._id, estimatedWeight: 2, unitPrice: 0.01 }] } }, tampered);
   assert.equal(tampered.statusCode, 400);
+});
+
+test('only published fees matching the chosen area are returned', async (t) => {
+  const previousDb = mongoose.connection.db;
+  t.after(() => { mongoose.connection.db = previousDb; });
+  const areas = ['a', 'b'].map(_id => ({ _id, name: _id, active: true }));
+  const fee = { serviceAreaId: 'a', pricePerKg: 8, active: true, approvedPricePerKg: 8, approvedAt: new Date(), approvedBy: 'admin' };
+  const categories = [
+    { _id: 'paper', name: 'Paper', collectionFees: [fee, { ...fee, serviceAreaId: 'b', active: false }] },
+    { _id: 'glass', name: 'Glass', ...fee, approvedPricePerKg: 7 },
+    { _id: 'plastic', name: 'Plastic', active: true, pricePerKg: 5 },
+  ];
+  mongoose.connection.db = { collection: name => ({
+    find: () => ({ sort() { return this; }, toArray: async () => name === 'categories' ? categories : areas }),
+  }) };
+  const options = serviceAreaId => pickupOptions({ query: { serviceAreaId } }, { set() {}, json: result => result.data });
+  assert.deepEqual((await options('a')).categories, [{ id: 'paper', name: 'Paper', pricePerKg: 8, serviceAreaId: 'a' }]);
+  assert.deepEqual((await options('b')).categories, []);
+  assert.deepEqual((await options()).categories, []);
 });

@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { z } from 'zod';
 import { identifiers } from './customer-dashboard.js';
 import { isSelectableCategory } from './pickup-requests.js';
+import { selectableServiceAreas, serviceAreaId } from './service-area-hierarchy.js';
 
 const pageSize = 12;
 const maximumPrice = 100000;
@@ -23,7 +24,56 @@ export const adminCategoryCreateSchema = z.object({
 }).strict();
 
 export const adminCategoryUpdateSchema = adminCategoryCreateSchema.omit({ active: true });
-export const adminCategoryStatusSchema = z.object({ active: z.boolean(), approvedPricePerKg: z.number().optional() }).strict();
+const areaFeeSchema = z.object({
+  serviceAreaId: categoryIdSchema,
+  pricePerKg: adminCategoryCreateSchema.shape.pricePerKg,
+}).strict();
+export const adminCategoryStatusSchema = z.object({
+  active: z.boolean(),
+  approvedPricePerKg: z.number().optional(),
+  serviceAreaId: categoryIdSchema.optional(),
+}).strict();
+
+async function operationalAreas(scope) {
+  const records = await mongoose.connection.db.collection('serviceAreas').find(scope).toArray();
+  return selectableServiceAreas(records).map(area => ({ id: serviceAreaId(area), name: area.displayName }));
+}
+
+function areaFee(category, id) {
+  if (category.serviceAreaId && String(category.serviceAreaId) === id) return category;
+  return category.collectionFees?.find(fee => fee.serviceAreaId === id);
+}
+
+async function saveAreaFee(req, res, category, areaId, price, active) {
+  if (req.dataScope.isDemo === true) return invalid(res, 'Switch to live data to manage collection fees.');
+  const existing = areaFee(category, areaId);
+  const publishing = active === true;
+  if (active !== undefined && !existing) return invalid(res, 'Save a collection fee before changing its status.');
+  if (active !== false && !(await operationalAreas(req.dataScope)).some(area => area.id === areaId))
+    return invalid(res, 'Choose an operational service area.');
+  if (publishing && (price !== existing.pricePerKg || !areaFeeSchema.shape.pricePerKg.safeParse(price).success))
+    return invalid(res, 'Review and approve the saved collection fee.');
+  const now = new Date();
+  const fee = {
+    serviceAreaId: areaId,
+    pricePerKg: active === undefined ? price : existing.pricePerKg,
+    active: publishing,
+    ...(publishing && { approvedPricePerKg: price, approvedBy: req.adminId, approvedAt: now }),
+  };
+  const primary = category.serviceAreaId && String(category.serviceAreaId) === areaId;
+  const change = primary
+    ? { $set: { ...fee, updatedAt: now }, ...(!publishing && { $unset: { approvedBy: '', approvedAt: '', approvedPricePerKg: '' } }) }
+    : { $set: {
+        collectionFees: [...(category.collectionFees ?? []).filter(entry => entry.serviceAreaId !== areaId), fee],
+        updatedAt: now,
+      } };
+  const saved = await mongoose.connection.db.collection('categories').findOneAndUpdate(
+    { ...req.dataScope, _id: category._id, updatedAt: category.updatedAt },
+    change, { returnDocument: 'after' }
+  );
+  if (!saved) return res.status(409).json({ success: false, message: 'The fee changed. Refresh and review the latest amount.' });
+  return privateResponse(res, { categoryId: String(category._id), serviceAreaId: areaId, pricePerKg: fee.pricePerKg, active: fee.active });
+}
 
 function privateResponse(res, data) { res.set('Cache-Control', 'private, no-store'); return res.json({ success: true, data }); }
 function invalid(res, message) { return res.status(400).json({ success: false, message }); }
@@ -102,7 +152,19 @@ export async function listAdminCategories(req, res) {
   const areas = areaIds.length ? await mongoose.connection.db.collection('serviceAreas')
     .find({ ...req.dataScope, _id: { $in: areaIds } }, { projection: { name: 1 } }).toArray() : [];
   const areaNames = new Map(areas.map(area => [String(area._id), area.name]));
+  const feeCatalog = req.dataScope.isDemo === true ? [] : await categories.find(req.dataScope, {
+    projection: { name: 1, serviceAreaId: 1, collectionFees: 1, pricePerKg: 1, active: 1, approvedAt: 1, approvedBy: 1, approvedPricePerKg: 1 },
+  }).sort({ name: 1 }).toArray();
+  const feeAreas = req.dataScope.isDemo === true ? [] : await operationalAreas(req.dataScope);
   return privateResponse(res, {
+    feeAreas,
+    feeCatalog: feeCatalog.map(category => ({
+      id: String(category._id), name: category.name,
+      fees: [...(category.serviceAreaId ? [category] : []), ...(category.collectionFees ?? [])].map(fee => ({
+        serviceAreaId: String(fee.serviceAreaId), pricePerKg: fee.pricePerKg,
+        active: isSelectableCategory({ ...fee, name: category.name }),
+      })),
+    })),
     stats: { totalCategories, activeCategories, inactiveCategories, pricingConfigurations },
     categories: records.map(record => ({
       ...categorySummary(record),
@@ -141,6 +203,14 @@ export async function createAdminCategory(req, res) {
 export async function updateAdminCategory(req, res) {
   const id = categoryId(req, res);
   if (!id) return;
+  if (Object.hasOwn(req.body ?? {}, 'fee')) {
+    const input = z.object({ fee: areaFeeSchema }).strict().safeParse(req.body);
+    if (!input.success) return invalid(res, 'Choose an area and enter a valid fee in BDT/kg.');
+    const current = await mongoose.connection.db.collection('categories').findOne({ ...req.dataScope, _id: { $in: identifiers(id) } });
+    if (!current) return res.status(404).json({ success: false, message: 'Category not found' });
+    const { serviceAreaId, pricePerKg } = input.data.fee;
+    return saveAreaFee(req, res, current, serviceAreaId, pricePerKg);
+  }
   const parsed = adminCategoryUpdateSchema.safeParse(req.body);
   if (!parsed.success) return invalid(res, 'Check the category name, description and price.');
   const categories = mongoose.connection.db.collection('categories');
@@ -177,10 +247,13 @@ export async function updateAdminCategoryStatus(req, res) {
   const categories = mongoose.connection.db.collection('categories');
   const current = await categories.findOne({ ...req.dataScope, _id: { $in: identifiers(id) } });
   if (!current) return res.status(404).json({ success: false, message: 'Category not found' });
-  const { active, approvedPricePerKg } = parsed.data;
+  const { active, approvedPricePerKg, serviceAreaId } = parsed.data;
+  if (serviceAreaId) return saveAreaFee(req, res, current, serviceAreaId, approvedPricePerKg, active);
   const now = new Date();
   const change = { active, updatedAt: now };
   if (active && current.serviceAreaId) {
+    if (!(await operationalAreas(req.dataScope)).some(area => area.id === String(current.serviceAreaId)))
+      return invalid(res, 'Choose an operational service area.');
     if (approvedPricePerKg !== current.pricePerKg || !validPrice(approvedPricePerKg) || approvedPricePerKg < 0 || approvedPricePerKg > maximumPrice)
       return invalid(res, 'Review and explicitly approve the current collection fee.');
     Object.assign(change, { approvedPricePerKg, approvedAt: now, approvedBy: req.adminId });
