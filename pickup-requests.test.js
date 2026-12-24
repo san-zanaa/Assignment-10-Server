@@ -25,7 +25,7 @@ test('pickup options and submission retain the active field in MongoDB projectio
       const record = name === 'categories' ? category : area;
       return {
         find(filter, { projection }) {
-          assert.equal(filter.active, true);
+          if (name === 'categories') assert.equal(filter.active, true);
           const rows = [project(record, projection)];
           return { sort() { return this; }, async toArray() { return rows; } };
         },

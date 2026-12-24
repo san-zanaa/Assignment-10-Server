@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { identifiers } from './customer-dashboard.js';
 import { maximumWeightKg as maxWeight } from './recycling-rules.js';
 import { isSelectableServiceArea } from './service-area-rules.js';
+import { selectableServiceAreas, serviceAreaId } from './service-area-hierarchy.js';
 import { notifyAdministrators, notifyRecipients, requestRecipient } from './notifications.js';
 
 export const maxCategories = 10;
@@ -87,18 +88,19 @@ export function calculateFee(lines, weightField) {
 
 export async function pickupOptions(req, res) {
   const db = mongoose.connection.db;
-  const [categories, areas] = await Promise.all([
+  const [categories, areaRecords] = await Promise.all([
     db
       .collection('categories')
       .find({ ...req.dataScope, active: true }, { projection: { name: 1, description: 1, pricePerKg: 1, active: 1 } })
       .sort({ name: 1, _id: 1 })
       .toArray(),
-    db
-      .collection('serviceAreas')
-      .find({ ...req.dataScope, active: true }, { projection: { name: 1, active: 1 } })
-      .sort({ name: 1, _id: 1 })
+    db.collection('serviceAreas')
+      .find(req.dataScope, { projection: { name: 1, kind: 1, parentId: 1, verified: 1, active: 1 } })
       .toArray(),
   ]);
+  const areas = selectableServiceAreas(areaRecords)
+    .filter(isSelectableServiceArea)
+    .sort((left, right) => left.displayName.localeCompare(right.displayName, 'en'));
   res.set('Cache-Control', 'private, no-store');
   return res.json({
     success: true,
@@ -112,8 +114,7 @@ export async function pickupOptions(req, res) {
           pricePerKg: category.pricePerKg,
         })),
       serviceAreas: areas
-        .filter(isSelectableServiceArea)
-        .map((area) => ({ id: String(area._id), name: area.name.trim() })),
+        .map((area) => ({ id: serviceAreaId(area), name: area.displayName.trim() })),
       currency,
       maxCategories,
       maxWeight,
@@ -244,7 +245,7 @@ export async function createPickupRequest(req, res) {
         message: 'Choose a pickup date and time in the future.',
       });
 
-  const [categories, serviceArea] = await Promise.all([
+  const [categories, areaRecords] = await Promise.all([
     db
       .collection('categories')
       .find(
@@ -260,13 +261,12 @@ export async function createPickupRequest(req, res) {
         { projection: { name: 1, pricePerKg: 1, active: 1 } }
       )
       .toArray(),
-    db
-      .collection('serviceAreas')
-      .findOne(
-        { ...req.dataScope, _id: { $in: identifiers(details.serviceAreaId) }, active: true },
-        { projection: { name: 1, active: 1 } }
-      ),
+    db.collection('serviceAreas')
+      .find(req.dataScope, { projection: { name: 1, kind: 1, parentId: 1, verified: 1, active: 1 } })
+      .toArray(),
   ]);
+  const serviceArea = selectableServiceAreas(areaRecords)
+    .find((area) => serviceAreaId(area) === details.serviceAreaId);
   if (!serviceArea || !isSelectableServiceArea(serviceArea))
     return res
       .status(422)
@@ -318,7 +318,7 @@ export async function createPickupRequest(req, res) {
       contactName: details.contactName,
       phone: details.phone,
       serviceAreaId: String(serviceArea._id),
-      serviceAreaName: serviceArea.name.trim(),
+      serviceAreaName: serviceArea.displayName.trim(),
       address: details.address,
       preferredDate: details.preferredDate,
       preferredTime: details.preferredTime,
