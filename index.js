@@ -86,6 +86,7 @@ app.use(helmet());
 app.use(cors({ origin: clientUrl, credentials: true }));
 // Stripe verifies the exact bytes it sent. Keep this route ahead of express.json().
 app.post('/api/payments/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), handleStripeWebhook);
+app.post('/api/customer/requests', requireCustomer, express.json({ limit: '3mb' }), createPickupRequest);
 app.use(express.json());
 
 app.get('/', (_req, res) => {
@@ -118,7 +119,6 @@ app.get('/api/operator/profile', requireOperator, getOperatorProfile);
 app.patch('/api/operator/profile', requireOperator, updateOperatorProfile);
 app.get('/api/customer/pickup-options', requireCustomer, pickupOptions);
 app.post('/api/customer/pickup-options/estimate', requireCustomer, estimatePickupRequest);
-app.post('/api/customer/requests', requireCustomer, createPickupRequest);
 app.get('/api/customer/requests', requireCustomer, listCustomerRequests);
 app.get('/api/customer/requests/:requestNumber', requireCustomer, getCustomerRequest);
 app.post('/api/customer/requests/:requestNumber/cancel', requireCustomer, cancelCustomerRequest);
@@ -191,7 +191,7 @@ app.use((error, req, res, _next) => {
   }
   res.status(status).json({
     success: false,
-    message: status === 503 ? 'Database unavailable' : status === 500 ? 'Internal server error' : 'Invalid request',
+    message: status === 413 ? 'The pickup request is too large. Reduce the size of your photos.' : status === 503 ? 'Database unavailable' : status === 500 ? 'Internal server error' : 'Invalid request',
   });
 });
 

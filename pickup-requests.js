@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
+import sharp from 'sharp';
 import { z } from 'zod';
 import { identifiers } from './customer-dashboard.js';
 import { maximumWeightKg as maxWeight } from './recycling-rules.js';
@@ -14,9 +15,35 @@ const currency = 'BDT';
 const idSchema = z.string().trim().min(1).max(100);
 export const twoDecimals = (value) =>
   Math.abs(value * 100 - Math.round(value * 100)) < 0.000001;
+const maxPhotoBytes = 1024 * 1024;
+const photoSchema = z.string().max(Math.ceil(maxPhotoBytes / 3) * 4 + 32)
+  .regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/, 'Choose a JPEG, PNG or WebP photo.')
+  .optional();
+
+async function normalizePhoto(photo) {
+  if (!photo) return undefined;
+  const [header, encoded] = photo.split(',');
+  const bytes = Buffer.from(encoded, 'base64');
+  if (bytes.length > maxPhotoBytes || bytes.toString('base64') !== encoded) throw new Error('Invalid photo');
+  const image = sharp(bytes, { failOn: 'error', limitInputPixels: 16000000 });
+  const metadata = await image.metadata();
+  if (header !== 'data:image/' + metadata.format + ';base64' || (metadata.pages ?? 1) > 1)
+    throw new Error('Invalid photo type');
+  const normalized = await image.rotate().resize(1280, 1280, { fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 80 }).toBuffer();
+  return 'data:image/webp;base64,' + normalized.toString('base64');
+}
+
+function quoteFor(areaId, lines) {
+  return createHash('sha256').update(JSON.stringify([areaId, lines.map(line => [
+    line.categoryId, line.categoryName, line.estimatedWeight, line.unitPrice,
+  ])])).digest('hex');
+}
+
 export const pickupSchema = z
   .object({
     idempotencyKey: z.uuid(),
+    quote: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     categories: z
       .array(
         z
@@ -28,11 +55,13 @@ export const pickupSchema = z
               .max(maxWeight)
               .refine(twoDecimals, 'Use up to two decimal places'),
             notes: z.string().trim().max(500).optional().default(''),
+            image: photoSchema,
           })
           .strict()
       )
       .min(1)
       .max(maxCategories)
+      .refine(lines => lines.reduce((sum, line) => sum + (line.image ? Buffer.byteLength(line.image.split(',')[1], 'base64') : 0), 0) <= 2 * maxPhotoBytes, 'Photos must total 2 MB or less.')
       .refine(
         (lines) =>
           new Set(lines.map((line) => line.categoryId)).size === lines.length,
@@ -182,7 +211,7 @@ export async function estimatePickupRequest(req, res) {
     };
   });
   res.set('Cache-Control', 'private, no-store');
-  return res.json({ success: true, data: { lines, estimatedFee: calculateFee(lines, 'estimatedWeight'), currency } });
+  return res.json({ success: true, data: { lines, estimatedFee: calculateFee(lines, 'estimatedWeight'), currency, quote: quoteFor(selectedId, lines) } });
 }
 
 let indexesPromise;
@@ -252,7 +281,9 @@ export async function createPickupRequest(req, res) {
       .status(400)
       .json({
         success: false,
-        message: 'Check the pickup request fields.',
+        message: parsed.error.issues.some(issue => issue.path.includes('image'))
+          ? 'Choose a valid JPEG, PNG or WebP photo of up to 1 MB per material.'
+          : 'Check the pickup request fields.',
         errors: parsed.error.issues.map((issue) => ({
           field: issue.path.join('.'),
           message: issue.message,
@@ -334,6 +365,16 @@ export async function createPickupRequest(req, res) {
       processingStatus: 'PENDING',
     };
   });
+  if (details.quote && details.quote !== quoteFor(details.serviceAreaId, snapshots))
+    return res.status(422).json({ success: false, message: 'The collection rates changed. Edit details and review the updated estimate before submitting.' });
+  for (const [index, line] of details.categories.entries()) {
+    if (!line.image) continue;
+    try {
+      snapshots[index].image = await normalizePhoto(line.image);
+    } catch {
+      return res.status(400).json({ success: false, message: 'Check the photo for ' + snapshots[index].categoryName + '. Use a valid JPEG, PNG or WebP up to 1 MB and 16 megapixels.' });
+    }
+  }
   const now = new Date();
   const request = {
     ...ownerKey,

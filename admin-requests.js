@@ -269,6 +269,7 @@ export async function getAdminRequest(req, res) {
       actualWeight: category.actualWeight,
       unitPrice: category.unitPrice,
       notes: category.notes,
+      image: category.image,
       recyclableWeight: category.recyclableWeight,
       nonRecyclableWeight: category.nonRecyclableWeight,
       processingStatus: category.processingStatus,

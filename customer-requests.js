@@ -45,6 +45,7 @@ const detailProjection = {
   ...listProjection,
   'categories.unitPrice': 1,
   'categories.notes': 1,
+  'categories.image': 1,
   'categories.processingStatus': 1,
   'categories.recyclableWeight': 1,
   'categories.nonRecyclableWeight': 1,

@@ -110,7 +110,7 @@ function requestSummary(request, includeDetail = false) {
       recyclableWeight: category.recyclableWeight,
       nonRecyclableWeight: category.nonRecyclableWeight,
       processingStatus: category.processingStatus,
-      ...(includeDetail ? { processedAt: category.processedAt } : {}),
+      ...(includeDetail ? { processedAt: category.processedAt, notes: category.notes, image: category.image } : {}),
     })),
     pickup: {
       address: request.pickup?.address ?? '',
@@ -196,6 +196,7 @@ export async function getOperatorRequest(req, res) {
       'categories.estimatedWeight': 1, 'categories.actualWeight': 1,
       'categories.recyclableWeight': 1, 'categories.nonRecyclableWeight': 1,
       'categories.processingStatus': 1, 'categories.processedAt': 1,
+      'categories.notes': 1, 'categories.image': 1,
       'pickup.contactName': 1, 'pickup.phone': 1, 'pickup.address': 1,
       'pickup.serviceAreaName': 1, 'pickup.preferredDate': 1, 'pickup.preferredTime': 1,
       'pickup.scheduledDate': 1, 'pickup.scheduledTime': 1, 'pickup.instructions': 1,
