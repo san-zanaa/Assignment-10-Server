@@ -3,6 +3,7 @@ import { requestTimeline } from './request-history.js';
 import { z } from 'zod';
 import { optionalDateQuery } from './admin-query.js';
 import { identifiers } from './customer-dashboard.js';
+import { notifyRecipients, requestRecipient } from './notifications.js';
 
 export const requestStatuses = [
   'REQUESTED',
@@ -321,6 +322,19 @@ async function transitionRequest(req, res, allowedStatuses, update) {
       { returnDocument: 'after' }
     );
   if (!result) return statusConflict(res);
+  const status = update.$set?.status;
+  const notification = status === 'APPROVED'
+    ? { type: 'REQUEST_APPROVED', title: 'Pickup request approved', message: `Your pickup request ${result.requestNumber} was approved.` }
+    : status === 'REJECTED'
+      ? { type: 'REQUEST_REJECTED', title: 'Pickup request rejected', message: `Your pickup request ${result.requestNumber} was rejected: ${result.rejectionReason}` }
+      : null;
+  if (notification) await notifyRecipients(mongoose.connection.db, [requestRecipient(result, 'customer')], {
+    ...notification,
+    request: result,
+    isDemo: result.isDemo,
+    createdAt: result.updatedAt,
+    eventKey: `request-${status.toLowerCase()}:${String(result._id)}:${result.updatedAt?.getTime()}`,
+  });
   return privateResponse(res, requestSummary(result));
 }
 
@@ -396,7 +410,7 @@ export async function assignAdminRequest(req, res) {
 
   const current = await db
     .collection('collectionRequests')
-    .findOne({ ...req.dataScope, requestNumber: number }, { projection: { status: 1 } });
+    .findOne({ ...req.dataScope, requestNumber: number }, { projection: { _id: 1, isDemo: 1, customerId: 1, status: 1, operator: 1 } });
   if (!current) return notFound(res);
   if (!canAdminTransition(current.status, 'assign')) return statusConflict(res);
   const at = new Date();
@@ -423,6 +437,38 @@ export async function assignAdminRequest(req, res) {
     { returnDocument: 'after' }
   );
   if (!result) return statusConflict(res);
+  const event = {
+    request: result,
+    isDemo: result.isDemo,
+    createdAt: result.updatedAt,
+    eventKey: `request-assigned:${String(result._id)}:${result.updatedAt?.getTime()}`,
+  };
+  const changedOperator = Boolean(current.operator?.id && current.operator.id !== String(operator._id));
+  const newAssignment = !current.operator?.id || changedOperator;
+  await Promise.all([
+    notifyRecipients(db, [requestRecipient(result, 'customer')], {
+      ...event,
+      type: newAssignment ? 'OPERATOR_ASSIGNED' : 'PICKUP_RESCHEDULED',
+      title: newAssignment ? (changedOperator ? 'Pickup operator updated' : 'Operator assigned') : 'Pickup schedule updated',
+      message: !newAssignment
+        ? `Pickup ${result.requestNumber} is scheduled for ${result.pickup.scheduledDate} at ${result.pickup.scheduledTime}.`
+        : changedOperator
+        ? `A different operator is now assigned to pickup ${result.requestNumber}.`
+        : `An operator has been assigned to pickup ${result.requestNumber}.`,
+    }),
+    notifyRecipients(db, [requestRecipient(result, 'operator')], {
+      ...event,
+      type: newAssignment ? (changedOperator ? 'OPERATOR_ASSIGNMENT_CHANGED' : 'OPERATOR_ASSIGNED') : 'PICKUP_RESCHEDULED',
+      title: newAssignment ? (changedOperator ? 'Pickup assignment changed' : 'New pickup assigned') : 'Pickup schedule updated',
+      message: `Pickup ${result.requestNumber} is scheduled for ${result.pickup.scheduledDate} at ${result.pickup.scheduledTime}.`,
+    }),
+    ...(changedOperator ? [notifyRecipients(db, [{ id: current.operator.id, role: 'operator' }], {
+      ...event,
+      type: 'OPERATOR_ASSIGNMENT_CHANGED',
+      title: 'Pickup assignment changed',
+      message: `Pickup ${result.requestNumber} has been reassigned to another operator.`,
+    })] : []),
+  ]);
   return privateResponse(res, requestSummary(result));
 }
 
@@ -434,7 +480,7 @@ export async function scheduleAdminRequest(req, res) {
   const db = mongoose.connection.db;
   const current = await db
     .collection('collectionRequests')
-    .findOne({ ...req.dataScope, requestNumber: number }, { projection: { status: 1, operator: 1 } });
+    .findOne({ ...req.dataScope, requestNumber: number }, { projection: { _id: 1, isDemo: 1, customerId: 1, status: 1, operator: 1 } });
   if (!current) return notFound(res);
   if (!canAdminTransition(current.status, 'schedule') || !current.operator)
     return statusConflict(res);
@@ -452,5 +498,25 @@ export async function scheduleAdminRequest(req, res) {
     { returnDocument: 'after' }
   );
   if (!result) return statusConflict(res);
+  const event = {
+    request: result,
+    isDemo: result.isDemo,
+    createdAt: result.updatedAt,
+    eventKey: `request-rescheduled:${String(result._id)}:${result.updatedAt?.getTime()}`,
+  };
+  await Promise.all([
+    notifyRecipients(db, [requestRecipient(result, 'customer')], {
+      ...event,
+      type: 'PICKUP_RESCHEDULED',
+      title: 'Pickup schedule updated',
+      message: `Pickup ${result.requestNumber} is now scheduled for ${result.pickup.scheduledDate} at ${result.pickup.scheduledTime}.`,
+    }),
+    notifyRecipients(db, [requestRecipient(result, 'operator')], {
+      ...event,
+      type: 'PICKUP_RESCHEDULED',
+      title: 'Pickup schedule updated',
+      message: `Pickup ${result.requestNumber} is now scheduled for ${result.pickup.scheduledDate} at ${result.pickup.scheduledTime}.`,
+    }),
+  ]);
   return privateResponse(res, requestSummary(result));
 }

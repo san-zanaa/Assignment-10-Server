@@ -3,6 +3,7 @@ import { requestTimeline } from './request-history.js';
 import { z } from 'zod';
 import { calculateFee, maxCategories, maxWeight, maxPrice, twoDecimals } from './pickup-requests.js';
 import { toHundredths, validWeight, balanced } from './recycling-rules.js';
+import { notifyAdministrators, notifyRecipients, requestRecipient } from './notifications.js';
 
 export const operatorRequestStatuses = [
   'REQUESTED', 'APPROVED', 'SCHEDULED', 'COLLECTED', 'AWAITING_PAYMENT',
@@ -231,6 +232,26 @@ export async function collectOperatorRequest(req, res) {
     const current = await requests.findOne(requestFilter, { projection: { status: 1 } });
     return current ? statusConflict(res) : notFound(res);
   }
+  const event = {
+    request: result,
+    isDemo: result.isDemo,
+    createdAt: result.collectionDate,
+    eventKey: `collection-completed:${String(result._id)}:${result.collectionDate?.getTime()}`,
+  };
+  await Promise.all([
+    notifyRecipients(mongoose.connection.db, [requestRecipient(result, 'customer')], {
+      ...event,
+      type: 'COLLECTION_COMPLETED',
+      title: 'Pickup collected',
+      message: `Pickup ${result.requestNumber} has been collected. Final weights are being recorded.`,
+    }),
+    notifyAdministrators(mongoose.connection.db, {
+      ...event,
+      type: 'COLLECTION_COMPLETED',
+      title: 'Pickup collected',
+      message: `Pickup ${result.requestNumber} was collected by its assigned operator.`,
+    }),
+  ]);
   return privateResponse(res, requestSummary(result, true));
 }
 
@@ -347,6 +368,28 @@ export async function recordOperatorRecycling(req, res) {
   if (!updated) {
     return await requests.findOne(assigned, { projection: { _id: 1 } })
       ? conflict('The recycling record has changed. Refresh and try again.') : notFound(res);
+  }
+  if (complete) {
+    const event = {
+      request: updated,
+      isDemo: updated.isDemo,
+      createdAt: at,
+      eventKey: `recycling-complete:${String(updated._id)}:${at.getTime()}`,
+    };
+    await Promise.all([
+      notifyRecipients(mongoose.connection.db, [requestRecipient(updated, 'customer')], {
+        ...event,
+        type: 'RECYCLING_AVAILABLE',
+        title: 'Recycling information available',
+        message: `Recycling results for pickup ${updated.requestNumber} are ready to view.`,
+      }),
+      notifyAdministrators(mongoose.connection.db, {
+        ...event,
+        type: 'RECYCLING_AVAILABLE',
+        title: 'Recycling processing completed',
+        message: `All categories for pickup ${updated.requestNumber} have been processed.`,
+      }),
+    ]);
   }
   return privateResponse(res, requestSummary(updated, true));
 }

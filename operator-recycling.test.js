@@ -77,8 +77,9 @@ test('paid assigned categories process once and only fully balanced requests com
   };
   mongoose.connection.db = { collection(name) {
     if (name === 'collectionRequests') return requests;
-    if (name === 'user') return { findOne: async ({ _id }) => ({ role: _id.$in[0].startsWith('customer') ? 'customer' : _id.$in[0].startsWith('admin') ? 'admin' : 'operator', active: _id.$in[0] !== 'operator-inactive' }) };
+    if (name === 'user') return { findOne: async ({ _id }) => ({ role: _id.$in[0].startsWith('customer') ? 'customer' : _id.$in[0].startsWith('admin') ? 'admin' : 'operator', active: _id.$in[0] !== 'operator-inactive' }), find: () => ({ toArray: async () => [] }) };
     if (name === 'session') return { findOne: async () => ({ _id: 'session' }) };
+    if (name === 'notifications') return { createIndexes: async () => [], bulkWrite: async () => ({ upsertedCount: 1 }) };
     throw new Error('Unexpected collection: ' + name);
   } };
   mongoose.connection.readyState = 1;

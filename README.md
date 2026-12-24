@@ -104,4 +104,22 @@ Both endpoints require the existing customer JWT and live session verification.
 - The server calculates the sum of weight times price using integer hundredths and rounds the total once to the nearest paisa; it snapshots `categoryName`, `unitPrice`, `estimatedWeight`, `notes` and `processingStatus: PENDING`. The request contains `customerId`, authenticated `customer` snapshot, `pickup` contact/address/area/time/instructions, `estimatedFee`, `currency: BDT`, `requestNumber`, `status: REQUESTED`, `paymentStatus: UNPAID` and timestamps.
 - New submissions return HTTP 201 with the saved request ID, request number, status, payment status and estimated fee. Identical replays return HTTP 200 with the original record; conflicting payloads for the same customer and idempotency key return HTTP 409. The first submission ensures unique request-number and customer/idempotency indexes plus the customer history index.
 
-Booking requires active priced categories and service areas in the account's dataset. Payment gateway verification and notifications remain future phases. Recycling processing requires an existing paid request.
+Booking requires active priced categories and service areas in the account's dataset. Payment gateway verification remains a future phase. Recycling processing requires an existing paid request.
+
+## Role-based notifications
+
+Notifications use the native MongoDB `notifications` collection, consistent with the existing API's collection approach. `recipientId` and `relatedRequestId` store ObjectId references when the corresponding Better Auth and request IDs are ObjectIds. The API derives recipient ID, role, and live/demo dataset from the verified Better Auth JWT and session. It ignores recipient IDs supplied by clients and scopes every query and mutation to the authenticated owner, role, and dataset.
+
+Each role uses its own authenticated route prefix:
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/customer/notifications` (also `/api/operator/notifications`, `/api/admin/notifications`) | Paginated history and unread count (`page`, `pageSize`, max 50) |
+| GET | `/{role}/notifications/unread-count` | Authenticated user's unread count |
+| PATCH | `/{role}/notifications/:notificationId/read` | Mark one owned notification read |
+| PATCH | `/{role}/notifications/read-all` | Mark the authenticated user's unread notifications read |
+| DELETE | `/{role}/notifications/:notificationId` | Delete one owned notification |
+
+History uses stable `createdAt`/`_id` ordering and private no-store responses. Read and delete operations include recipient, role, dataset, and notification ID in the database filter; another user's notification returns 404. Indexes cover recipient history, unread counts, unique event keys, and insert-only demo keys.
+
+Successful request writes emit notices for submission, approval/rejection, assignment/reassignment, scheduling, cancellation, collection, and completed recycling. Better Auth's after-create hook notifies active live Admins after a real Customer registration. Demo seed notifications use real user references and `$setOnInsert`, carry `isDemo: true`, and cannot replace live records. The frontend polls unread counts and the open dropdown/notification page every 60 seconds while visible. No live payment gateway mutation or pickup-instructions update endpoint exists, so those events do not produce fabricated live notifications; the insert-only demo seed includes representative payment-status notices.

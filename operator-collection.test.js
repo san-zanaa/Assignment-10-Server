@@ -76,8 +76,9 @@ test('collection update authorizes actors, persists one transition, and updates 
   mongoose.connection.db = {
     collection(name) {
       if (name === 'collectionRequests') return requests;
-      if (name === 'user') return { findOne: async ({ _id }) => ({ role: _id.$in[0].startsWith('customer') ? 'customer' : 'operator', active: _id.$in[0] !== 'operator-inactive' }) };
+      if (name === 'user') return { findOne: async ({ _id }) => ({ role: _id.$in[0].startsWith('customer') ? 'customer' : 'operator', active: _id.$in[0] !== 'operator-inactive' }), find: () => ({ toArray: async () => [] }) };
       if (name === 'session') return { findOne: async () => ({ _id: 'session' }) };
+      if (name === 'notifications') return { createIndexes: async () => [], bulkWrite: async () => ({ upsertedCount: 1 }) };
       assert.equal(name, 'payments');
       return { find: () => cursor([]), aggregate: () => cursor([]) };
     },

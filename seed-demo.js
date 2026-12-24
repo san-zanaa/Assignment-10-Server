@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
 import { accounts, categories, areas, scenarios, makePickup } from './demo-data.js';
 import { nameKey } from './admin-categories.js';
 import { identifiers } from './customer-dashboard.js';
+import { ensureNotificationIndexes, makeNotification } from './notifications.js';
 
 config({ path: fileURLToPath(new URL('.env.demo', import.meta.url)), quiet: true });
 let origin;
@@ -115,7 +116,7 @@ async function seedRecords(db, profiles, adminId) {
   const session = await mongoose.startSession();
   try {
     return await session.withTransaction(async () => {
-      const counts = { categories: 0, serviceAreas: 0, collectionRequests: 0, payments: 0, processedLines: 0 };
+      const counts = { categories: 0, serviceAreas: 0, collectionRequests: 0, payments: 0, processedLines: 0, notifications: 0 };
       const catalog = await insertCatalog(db.collection('categories'), categories, session, now, counts);
       const serviceAreas = await insertCatalog(db.collection('serviceAreas'), areas, session, now, counts);
       for (const scenario of scenarios(now)) {
@@ -138,6 +139,60 @@ async function seedRecords(db, profiles, adminId) {
           counts.payments++;
         }
       }
+      const demoRequests = await requests.find({ isDemo: true, demoKey: { $type: 'string' } }, { session }).toArray();
+      const notifications = [];
+      const add = (request, recipientId, recipientRole, type, title, message, stamp, suffix) => {
+        notifications.push(makeNotification({
+          recipientId,
+          recipientRole,
+          type,
+          title,
+          message,
+          request,
+          isDemo: true,
+          createdAt: stamp instanceof Date ? stamp : request.createdAt,
+          demoKey: `${request.requestNumber}:${recipientRole}:${String(recipientId)}:${suffix}`,
+        }));
+      };
+      for (const request of demoRequests) {
+        add(request, request.customerId, 'customer', 'REQUEST_SUBMITTED', 'Pickup request submitted', `Pickup ${request.requestNumber} was submitted successfully.`, request.createdAt, 'submitted');
+        add(request, adminId, 'admin', 'REQUEST_SUBMITTED', 'New pickup request', `Pickup ${request.requestNumber} was submitted for review.`, request.createdAt, 'admin-submitted');
+        for (const event of request.statusHistory ?? []) {
+          if (event.status === 'APPROVED') add(request, request.customerId, 'customer', 'REQUEST_APPROVED', 'Pickup request approved', `Pickup ${request.requestNumber} was approved.`, event.at, 'approved');
+          if (event.status === 'REJECTED') add(request, request.customerId, 'customer', 'REQUEST_REJECTED', 'Pickup request rejected', `Pickup ${request.requestNumber} was rejected.`, event.at, 'rejected');
+        }
+        if (request.operator?.id) {
+          const assignedAt = request.operator.assignedAt ?? request.createdAt;
+          add(request, request.operator.id, 'operator', 'OPERATOR_ASSIGNED', 'New pickup assigned', `Pickup ${request.requestNumber} is assigned to you.`, assignedAt, 'operator-assigned');
+          add(request, request.customerId, 'customer', 'OPERATOR_ASSIGNED', 'Operator assigned', `An operator has been assigned to pickup ${request.requestNumber}.`, assignedAt, 'customer-assigned');
+          add(request, request.operator.id, 'operator', 'PICKUP_SCHEDULED', 'Pickup scheduled', `Pickup ${request.requestNumber} is scheduled for ${request.pickup.scheduledDate} at ${request.pickup.scheduledTime}.`, request.pickup.scheduledAt ?? assignedAt, 'operator-scheduled');
+          add(request, request.customerId, 'customer', 'PICKUP_SCHEDULED', 'Pickup scheduled', `Pickup ${request.requestNumber} is scheduled for ${request.pickup.scheduledDate} at ${request.pickup.scheduledTime}.`, request.pickup.scheduledAt ?? assignedAt, 'customer-scheduled');
+        }
+        if (['COLLECTED', 'AWAITING_PAYMENT', 'PAID', 'COMPLETED'].includes(request.status)) {
+          const collectedAt = request.statusHistory?.find((event) => event.status === 'COLLECTED')?.at ?? request.collectionDate ?? request.updatedAt;
+          add(request, request.customerId, 'customer', 'COLLECTION_COMPLETED', 'Pickup collected', `Pickup ${request.requestNumber} has been collected.`, collectedAt, 'customer-collected');
+          add(request, adminId, 'admin', 'COLLECTION_COMPLETED', 'Pickup collected', `Pickup ${request.requestNumber} was collected by its assigned operator.`, collectedAt, 'admin-collected');
+        }
+        if (request.paymentStatus && request.paymentStatus !== 'UNPAID') {
+          add(request, request.customerId, 'customer', 'PAYMENT_STATUS_UPDATED', `Payment ${request.paymentStatus.toLowerCase()}`, `Payment for pickup ${request.requestNumber} is ${request.paymentStatus.toLowerCase()}.`, request.updatedAt, 'payment-status');
+          add(request, adminId, 'admin', 'PAYMENT_STATUS_UPDATED', 'Payment status changed', `Payment for pickup ${request.requestNumber} is ${request.paymentStatus.toLowerCase()}.`, request.updatedAt, 'admin-payment-status');
+        }
+        if (request.categories?.some((line) => line.processingStatus === 'PROCESSED')) {
+          add(request, request.customerId, 'customer', 'RECYCLING_AVAILABLE', 'Recycling information available', `Recycling results for pickup ${request.requestNumber} are available.`, request.updatedAt, 'customer-recycling');
+        }
+      }
+      const notificationsCollection = db.collection('notifications');
+      await ensureNotificationIndexes(notificationsCollection);
+      if (notifications.length) {
+        const result = await notificationsCollection.bulkWrite(notifications.map((notification) => ({
+          updateOne: {
+            filter: { demoKey: notification.demoKey },
+            update: { $setOnInsert: notification },
+            upsert: true,
+          },
+        })), { session, ordered: false });
+        counts.notifications = result.upsertedCount;
+      }
       return counts;
     });
   } finally {
@@ -159,6 +214,7 @@ async function seed() {
       name: 'unique_demo_key', unique: true, partialFilterExpression: { isDemo: true, demoKey: { $type: 'string' } },
     });
   }
+  await ensureNotificationIndexes(db.collection('notifications'));
   const profiles = await ensureAccounts(db, admin);
   const counts = await seedRecords(db, profiles, String(admin._id));
   console.log('Demo records created:', counts);

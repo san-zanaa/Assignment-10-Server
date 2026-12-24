@@ -50,6 +50,13 @@ import {
 import { getAdminPayment, listAdminPayments } from './admin-payments.js';
 import { getAdminRecyclingRecord, listAdminRecycling } from './admin-recycling.js';
 import { getAdminAnalytics } from './admin-analytics.js';
+import {
+  deleteNotification,
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  unreadNotificationCount,
+} from './notifications.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -95,6 +102,21 @@ app.get('/api/customer/requests/:requestNumber', requireCustomer, getCustomerReq
 app.post('/api/customer/requests/:requestNumber/cancel', requireCustomer, cancelCustomerRequest);
 app.get('/api/customer/payments', requireCustomer, listCustomerPayments);
 app.get('/api/customer/recycling-impact', requireCustomer, getCustomerRecyclingImpact);
+app.get('/api/customer/notifications', requireCustomer, listNotifications);
+app.get('/api/customer/notifications/unread-count', requireCustomer, unreadNotificationCount);
+app.patch('/api/customer/notifications/read-all', requireCustomer, markAllNotificationsRead);
+app.patch('/api/customer/notifications/:notificationId/read', requireCustomer, markNotificationRead);
+app.delete('/api/customer/notifications/:notificationId', requireCustomer, deleteNotification);
+app.get('/api/operator/notifications', requireOperator, listNotifications);
+app.get('/api/operator/notifications/unread-count', requireOperator, unreadNotificationCount);
+app.patch('/api/operator/notifications/read-all', requireOperator, markAllNotificationsRead);
+app.patch('/api/operator/notifications/:notificationId/read', requireOperator, markNotificationRead);
+app.delete('/api/operator/notifications/:notificationId', requireOperator, deleteNotification);
+app.get('/api/admin/notifications', requireAdmin, listNotifications);
+app.get('/api/admin/notifications/unread-count', requireAdmin, unreadNotificationCount);
+app.patch('/api/admin/notifications/read-all', requireAdmin, markAllNotificationsRead);
+app.patch('/api/admin/notifications/:notificationId/read', requireAdmin, markNotificationRead);
+app.delete('/api/admin/notifications/:notificationId', requireAdmin, deleteNotification);
 app.get('/api/admin/requests/options', requireAdmin, getAdminRequestOptions);
 app.get('/api/admin/requests', requireAdmin, listAdminRequests);
 app.get('/api/admin/requests/:requestNumber', requireAdmin, getAdminRequest);

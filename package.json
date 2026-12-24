@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js",
-    "check": "node --check index.js && node --check seed-admin.js && node --check seed-demo.js && node --check demo-data.js",
+    "check": "node --check index.js && node --check seed-admin.js && node --check seed-demo.js && node --check demo-data.js && node --check notifications.js && node --check notifications.test.js && node --check pickup-requests.js && node --check admin-requests.js && node --check customer-requests.js && node --check operator-requests.js",
     "seed:admin": "node seed-admin.js",
     "seed:demo": "node seed-demo.js"
   },

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { identifiers } from './customer-dashboard.js';
 import { maximumWeightKg as maxWeight } from './recycling-rules.js';
 import { isSelectableServiceArea } from './service-area-rules.js';
+import { notifyAdministrators, notifyRecipients, requestRecipient } from './notifications.js';
 
 export const maxCategories = 10;
 export { maxWeight };
@@ -296,7 +297,28 @@ export async function createPickupRequest(req, res) {
   await ensureRequestIndexes(requests);
   try {
     const result = await requests.insertOne(request);
-    return requestResponse(res, { ...request, _id: result.insertedId }, false);
+    const saved = { ...request, _id: result.insertedId };
+    const event = {
+      request: saved,
+      isDemo: saved.isDemo,
+      createdAt: now,
+      eventKey: `request-submitted:${String(saved._id)}`,
+    };
+    await Promise.all([
+      notifyRecipients(db, [requestRecipient(saved, 'customer')], {
+        ...event,
+        type: 'REQUEST_SUBMITTED',
+        title: 'Pickup request submitted',
+        message: `Your pickup request ${saved.requestNumber} was submitted successfully.`,
+      }),
+      notifyAdministrators(db, {
+        ...event,
+        type: 'REQUEST_SUBMITTED',
+        title: 'New pickup request',
+        message: `Pickup request ${saved.requestNumber} is waiting for review.`,
+      }),
+    ]);
+    return requestResponse(res, saved, false);
   } catch (error) {
     if (error.code !== 11000) throw error;
     const saved = await requests.findOne(ownerKey);

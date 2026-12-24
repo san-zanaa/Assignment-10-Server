@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { activeStatuses, identifiers } from './customer-dashboard.js';
+import { notifyAdministrators, notifyRecipients, requestRecipient } from './notifications.js';
 
 const statuses = [...activeStatuses, 'COMPLETED', 'REJECTED', 'CANCELLED'];
 const cancellableStatuses = ['REQUESTED', 'APPROVED', 'SCHEDULED'];
@@ -257,15 +258,43 @@ export async function cancelCustomerRequest(req, res) {
     },
     {
       returnDocument: 'after',
-      projection: { isDemo: 1, requestNumber: 1, status: 1, cancelledAt: 1 },
+      projection: { isDemo: 1, requestNumber: 1, status: 1, cancelledAt: 1, 'operator.id': 1 },
     }
   );
-  if (updated)
+  if (updated) {
+    const request = { ...updated, customerId: req.customerId };
+    const event = {
+      request,
+      isDemo: updated.isDemo,
+      createdAt: updated.cancelledAt,
+      eventKey: `pickup-cancelled:${String(updated._id)}:${updated.cancelledAt?.getTime()}`,
+    };
+    await Promise.all([
+      notifyRecipients(mongoose.connection.db, [requestRecipient(request, 'customer')], {
+        ...event,
+        type: 'PICKUP_CANCELLED',
+        title: 'Pickup request cancelled',
+        message: `Pickup ${updated.requestNumber} was cancelled.`,
+      }),
+      notifyRecipients(mongoose.connection.db, [requestRecipient(request, 'operator')], {
+        ...event,
+        type: 'PICKUP_CANCELLED',
+        title: 'Pickup assignment cancelled',
+        message: `Pickup ${updated.requestNumber} was cancelled by the customer.`,
+      }),
+      notifyAdministrators(mongoose.connection.db, {
+        ...event,
+        type: 'OPERATIONAL_ATTENTION',
+        title: 'Pickup request cancelled',
+        message: `Pickup ${updated.requestNumber} was cancelled by the customer.`,
+      }),
+    ]);
     return privateResponse(res, {
       requestNumber: updated.requestNumber,
       status: updated.status,
       cancelledAt: updated.cancelledAt,
     });
+  }
   const existing = await requests.findOne(filter, {
     projection: { isDemo: 1, requestNumber: 1, status: 1, cancelledAt: 1 },
   });

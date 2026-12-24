@@ -15,6 +15,8 @@ test('pickup options and submission retain the active field in MongoDB projectio
   }
   mongoose.connection.db = {
     collection(name) {
+      if (name === 'notifications') return { createIndexes: async () => [], bulkWrite: async () => ({ upsertedCount: 1 }) };
+      if (name === 'user') return { find: () => ({ toArray: async () => [] }) };
       if (name === 'collectionRequests') return {
         findOne: async () => null,
         createIndexes: async () => [],
