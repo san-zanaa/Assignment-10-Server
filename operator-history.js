@@ -17,8 +17,8 @@ export const operatorHistoryQuerySchema = z.object({
 
 function dateStart(value) { return new Date(`${value}T00:00:00+06:00`); }
 
-export function buildHistoryPipeline(operatorId, query) {
-  const owned = { ...operatorAssignedFilter(operatorId), status: { $in: collectionHistoryStatuses } };
+export function buildHistoryPipeline(operatorId, query, scope) {
+  const owned = { ...scope, ...operatorAssignedFilter(operatorId), status: { $in: collectionHistoryStatuses } };
   // Reuse the assigned-request search and category matching without its preferred/scheduled date filter.
   const { 'operator.id': _owner, ...search } = buildOperatorRequestFilter(operatorId, { ...query, status: 'ALL', pickupDate: '' });
   const collectionDate = {};
@@ -33,7 +33,7 @@ export function buildHistoryPipeline(operatorId, query) {
   return [
     { $match: owned },
     { $project: {
-      requestNumber: 1, status: 1, 'customer.name': 1, 'pickup.contactName': 1,
+      isDemo: 1, requestNumber: 1, status: 1, 'customer.name': 1, 'pickup.contactName': 1,
       'pickup.address': 1, 'pickup.serviceAreaName': 1, 'pickup.scheduledDate': 1, 'pickup.scheduledTime': 1,
       'categories.categoryName': 1, 'categories.estimatedWeight': 1, 'categories.actualWeight': 1,
       'categories.recyclableWeight': 1, 'categories.nonRecyclableWeight': 1, 'categories.processingStatus': 1,
@@ -63,6 +63,7 @@ export function buildHistoryPipeline(operatorId, query) {
 
 function historySummary(record) {
   return {
+    isDemo: record.isDemo === true,
     requestNumber: record.requestNumber,
     customerName: record.customer?.name || record.pickup?.contactName || 'Customer',
     pickupAddress: record.pickup?.address ?? '',
@@ -87,7 +88,7 @@ export async function listOperatorHistory(req, res) {
   if (!parsed.success) return res.status(400).json({ success: false, message: 'Invalid collection history filters or date range' });
   if (mongoose.connection.readyState !== 1) return res.status(503).json({ success: false, message: 'Database unavailable' });
   const query = parsed.data;
-  const [result] = await mongoose.connection.db.collection('collectionRequests').aggregate(buildHistoryPipeline(req.operatorId, query)).toArray();
+  const [result] = await mongoose.connection.db.collection('collectionRequests').aggregate(buildHistoryPipeline(req.operatorId, query, req.dataScope)).toArray();
   const total = result?.total?.[0]?.count ?? 0;
   res.set('Cache-Control', 'private, no-store');
   return res.json({ success: true, data: {

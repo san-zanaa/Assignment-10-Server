@@ -35,6 +35,7 @@ import {
   updateAdminOperatorStatus,
 } from './admin-operators.js';
 import {
+  publicCategories,
   createAdminCategory,
   listAdminCategories,
   updateAdminCategory,
@@ -75,6 +76,7 @@ app.get('/api/ready', (_req, res) => {
   });
 });
 
+app.get('/api/public/categories', publicCategories);
 app.get('/api/customer/dashboard', requireCustomer, customerDashboard);
 app.get('/api/operator/dashboard', requireOperator, getOperatorDashboard);
 app.get('/api/operator/requests', requireOperator, listOperatorRequests);

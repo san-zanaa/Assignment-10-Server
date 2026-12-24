@@ -40,6 +40,7 @@ test('history handler scopes real read queries and preserves completed data', as
   const legacy = make('LEGACY', 'operator-a', null, 'PAID', 'Legacy customer', 'Plastic');
   legacy.statusHistory = [{ status: 'COLLECTED', at: new Date('2026-12-23T16:00:00Z'), actorId: 'private' }];
   records.push(legacy, make('UNKNOWN', 'operator-a', null, 'COLLECTED'), make('OTHER', 'operator-b', '2026-12-23T17:00:00Z', 'COMPLETED', 'Other operator customer', 'Metal'), make('FUTURE', 'operator-a', '2026-12-24T01:00:00Z', 'SCHEDULED'));
+  records.push({ ...make('DEMO', 'operator-a', '2026-12-24T01:00:00Z'), isDemo: true });
   const previousDb = mongoose.connection.db, previousState = mongoose.connection.readyState;
   t.after(() => { mongoose.connection.db = previousDb; mongoose.connection.readyState = previousState; });
 
@@ -49,6 +50,7 @@ test('history handler scopes real read queries and preserves completed data', as
       if (key === '$and') return expected.every(clause => matches(document, clause));
       if (key === '$or') return expected.some(clause => matches(document, clause));
       return fields(document, key).some(actual => {
+        if (expected && '$ne' in Object(expected)) return actual !== expected.$ne;
         if (expected instanceof RegExp) return typeof actual === 'string' && expected.test(actual);
         if (expected && typeof expected === 'object' && '$in' in expected) return expected.$in.includes(actual);
         if (expected && typeof expected === 'object') return actual instanceof Date && (!('$gte' in expected) || actual >= expected.$gte) && (!('$lt' in expected) || actual < expected.$lt);

@@ -90,7 +90,7 @@ export function requireRole(requiredRole) {
         .collection('user')
         .findOne(
           { _id: { $in: userIds } },
-          { projection: { role: 1, active: 1, banned: 1, name: 1, email: 1, image: 1 } }
+          { projection: { isDemo: 1, role: 1, active: 1, banned: 1, name: 1, email: 1, image: 1 } }
         ),
       db
         .collection('session')
@@ -117,6 +117,9 @@ export function requireRole(requiredRole) {
         .status(403)
         .json({ success: false, message: `${requiredRole} access required` });
 
+    // Only administrators can select a dataset. For other roles the live account decides.
+    const demo = requiredRole === 'admin' ? req.get('x-ecocycle-data') === 'demo' : user.isDemo === true;
+    req.dataScope = { isDemo: demo ? true : { $ne: true } };
     req.authUserId = payload.sub;
     req.authRole = requiredRole;
     req.authProfile = { name: user.name, email: user.email, image: user.image, active: user.active };
@@ -144,7 +147,7 @@ export async function customerDashboard(req, res) {
       .status(400)
       .json({ success: false, message: 'Invalid dashboard pagination' });
   const { requestsPage, paymentsPage } = parsed.data;
-  const owner = { customerId: { $in: identifiers(req.customerId) } };
+  const owner = { ...req.dataScope, customerId: { $in: identifiers(req.customerId) } };
   const db = mongoose.connection.db;
   const [requestResults, paymentResults] = await Promise.all([
     db
@@ -179,6 +182,7 @@ export async function customerDashboard(req, res) {
                 $project: {
                   _id: 0,
                   id: { $toString: '$_id' },
+                  isDemo: 1,
                   requestNumber: 1,
                   status: 1,
                   createdAt: 1,
@@ -256,6 +260,7 @@ export async function customerDashboard(req, res) {
                 $project: {
                   _id: 0,
                   id: { $toString: '$_id' },
+                  isDemo: 1,
                   requestNumber: 1,
                   amount: 1,
                   status: 1,

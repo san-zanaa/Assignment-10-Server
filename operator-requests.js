@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { maxCategories, maxWeight, maxPrice, twoDecimals } from './pickup-requests.js';
+import { calculateFee, maxCategories, maxWeight, maxPrice, twoDecimals } from './pickup-requests.js';
 import { toHundredths, validWeight, balanced } from './recycling-rules.js';
 
 export const operatorRequestStatuses = [
@@ -95,6 +95,7 @@ function requestSummary(request, includeDetail = false) {
   const history = Array.isArray(request.statusHistory) ? request.statusHistory : [];
   const result = {
     id: String(request._id),
+    isDemo: request.isDemo === true,
     requestNumber: request.requestNumber,
     customer: {
       name: request.customer?.name ?? request.pickup?.contactName ?? 'Customer',
@@ -160,13 +161,13 @@ export async function listOperatorRequests(req, res) {
 
   const query = parsed.data;
   const requests = mongoose.connection.db.collection('collectionRequests');
-  const assigned = operatorAssignedFilter(req.operatorId);
-  const filter = buildOperatorRequestFilter(req.operatorId, query);
+  const assigned = { ...req.dataScope, ...operatorAssignedFilter(req.operatorId) };
+  const filter = { ...req.dataScope, ...buildOperatorRequestFilter(req.operatorId, query) };
   const recentAssignmentCutoff = new Date(Date.now() - 7 * 86400000);
   const [total, records, totalAssignedRequests, newAssignedRequests, scheduledPickups, collectedRequests, completedRequests, cancelledRequests, categories] = await Promise.all([
     requests.countDocuments(filter),
     requests.find(filter, { projection: {
-      requestNumber: 1, customer: 1, categories: 1, pickup: 1, status: 1,
+      isDemo: 1, requestNumber: 1, customer: 1, categories: 1, pickup: 1, status: 1,
       operator: 1, createdAt: 1,
     } }).sort(sortFor(query)).skip((query.page - 1) * pageSize).limit(pageSize).toArray(),
     requests.countDocuments(assigned),
@@ -194,9 +195,9 @@ export async function getOperatorRequest(req, res) {
   if (mongoose.connection.readyState !== 1)
     return res.status(503).json({ success: false, message: 'Database unavailable' });
   const request = await mongoose.connection.db.collection('collectionRequests').findOne(
-    operatorAssignedFilter(req.operatorId, parsed.data),
+    { ...req.dataScope, ...operatorAssignedFilter(req.operatorId, parsed.data) },
     { projection: {
-      requestNumber: 1, 'customer.name': 1, 'categories.categoryName': 1,
+      isDemo: 1, requestNumber: 1, 'customer.name': 1, 'categories.categoryName': 1,
       'categories.estimatedWeight': 1, 'categories.actualWeight': 1,
       'categories.recyclableWeight': 1, 'categories.nonRecyclableWeight': 1,
       'categories.processingStatus': 1, 'categories.processedAt': 1,
@@ -220,10 +221,10 @@ export async function collectOperatorRequest(req, res) {
   if (mongoose.connection.readyState !== 1)
     return res.status(503).json({ success: false, message: 'Database unavailable' });
 
-  const requestFilter = operatorAssignedFilter(req.operatorId, parsed.data);
+  const requestFilter = { ...req.dataScope, ...operatorAssignedFilter(req.operatorId, parsed.data) };
   const requests = mongoose.connection.db.collection('collectionRequests');
   const at = new Date();
-  const filter = operatorCollectionFilter(req.operatorId, parsed.data);
+  const filter = { ...requestFilter, status: 'SCHEDULED' };
   const result = await requests.findOneAndUpdate(
     filter,
     {
@@ -249,7 +250,7 @@ export async function recordOperatorWeights(req, res) {
     return res.status(503).json({ success: false, message: 'Database unavailable' });
 
   const requests = mongoose.connection.db.collection('collectionRequests');
-  const assigned = operatorAssignedFilter(req.operatorId, number.data);
+  const assigned = { ...req.dataScope, ...operatorAssignedFilter(req.operatorId, number.data) };
   const current = await requests.findOne(assigned);
   if (!current) return notFound(res);
   const conflict = () => res.status(409).json({ success: false, message: 'Actual weights can only be finalized for an unpaid, collected request. Refresh to check its current details.' });
@@ -260,7 +261,6 @@ export async function recordOperatorWeights(req, res) {
     return invalid(res, 'Enter actual weight for every requested category');
 
   const updates = {};
-  let hundredthMinorUnits = 0;
   for (const [index, category] of current.categories.entries()) {
     const actualWeight = weights.get(index);
     if (category.actualWeight != null && category.actualWeight !== actualWeight)
@@ -269,9 +269,10 @@ export async function recordOperatorWeights(req, res) {
     if (typeof price !== 'number' || !Number.isFinite(price) || price < 0 || price > maxPrice || !twoDecimals(price))
       return res.status(409).json({ success: false, message: 'A saved category price is unavailable. Contact an Administrator.' });
     if (category.actualWeight == null) updates[`categories.${index}.actualWeight`] = actualWeight;
-    hundredthMinorUnits += Math.round(actualWeight * 100) * Math.round(price * 100);
   }
-  const finalFee = Math.round(hundredthMinorUnits / 100) / 100;
+  const finalFee = calculateFee(current.categories.map((line, index) => ({
+    unitPrice: line.unitPrice, actualWeight: weights.get(index),
+  })), 'actualWeight');
   if (current.finalFee != null && current.finalFee !== finalFee)
     return res.status(409).json({ success: false, message: 'The saved final fee conflicts with the recorded weights. Contact an Administrator.' });
 
@@ -303,7 +304,7 @@ export async function recordOperatorRecycling(req, res) {
     return res.status(503).json({ success: false, message: 'Database unavailable' });
 
   const requests = mongoose.connection.db.collection('collectionRequests');
-  const assigned = operatorAssignedFilter(req.operatorId, number.data);
+  const assigned = { ...req.dataScope, ...operatorAssignedFilter(req.operatorId, number.data) };
   const current = await requests.findOne(assigned);
   if (!current) return notFound(res);
   const conflict = (message) => res.status(409).json({ success: false, message });

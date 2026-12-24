@@ -34,6 +34,7 @@ test('collection update authorizes actors, persists one transition, and updates 
     return Object.entries(filter).every(([key, expected]) => {
       const actual = key.split('.').reduce((value, part) => value?.[part], record);
       if (expected && typeof expected === 'object') {
+        if ('$ne' in expected) return actual !== expected.$ne;
         if ('$in' in expected) return expected.$in.includes(actual);
         if ('$elemMatch' in expected) return false;
         return (!('$gte' in expected) || actual >= expected.$gte) && (!('$lt' in expected) || actual < expected.$lt);
@@ -48,7 +49,8 @@ test('collection update authorizes actors, persists one transition, and updates 
   const requests = {
     async findOne(filter) { return matches(filter) ? structuredClone(record) : null; },
     async findOneAndUpdate(filter, update, options) {
-      assert.deepEqual(Object.keys(filter).sort(), ['operator.id', 'requestNumber', 'status']);
+      assert.deepEqual(Object.keys(filter).sort(), ['isDemo', 'operator.id', 'requestNumber', 'status']);
+      assert.deepEqual(filter.isDemo, { $ne: true });
       assert.equal(filter.status, 'SCHEDULED');
       assert.equal(options.returnDocument, 'after');
       if (!matches(filter)) return null;

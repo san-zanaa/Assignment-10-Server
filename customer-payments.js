@@ -18,7 +18,7 @@ const querySchema = z
   );
 
 function ownerFilter(req) {
-  return { customerId: { $in: identifiers(req.customerId) } };
+  return { ...req.dataScope, customerId: { $in: identifiers(req.customerId) } };
 }
 
 function dateRange(query) {
@@ -100,6 +100,7 @@ export async function listCustomerPayments(req, res) {
   const records = await payments
     .find(filter, {
       projection: {
+        isDemo: 1,
         requestNumber: 1,
         amount: 1,
         status: 1,
@@ -135,6 +136,7 @@ export async function listCustomerPayments(req, res) {
         payment.transactionId ||
         payment.providerTransactionId ||
         String(payment._id),
+      isDemo: payment.isDemo === true,
       requestNumber: payment.requestNumber,
       amount: payment.amount,
       status: payment.status,

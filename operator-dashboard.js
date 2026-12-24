@@ -35,7 +35,7 @@ export async function getOperatorDashboard(req, res) {
     return res.status(503).json({ success: false, message: 'Database unavailable' });
 
   // operatorId comes only from requireOperator's verified JWT subject.
-  const assigned = operatorAssignmentFilter(req.operatorId);
+  const assigned = { ...req.dataScope, ...operatorAssignmentFilter(req.operatorId) };
   const requests = mongoose.connection.db.collection('collectionRequests');
   const today = dhakaDate();
   const monthStart = `${today.slice(0, 7)}-01`;
@@ -45,17 +45,17 @@ export async function getOperatorDashboard(req, res) {
   const [totalAssigned, newAssigned, scheduledPickups, completedPickups, pendingPickups,
     todayRequests, recentRequests, actualTotals, scheduledRemaining, completedThisWeek] = await Promise.all([
     requests.countDocuments(assigned),
-    requests.countDocuments({ ...assigned, status: 'APPROVED' }),
+    requests.countDocuments({ ...assigned, 'operator.assignedAt': { $gte: new Date(Date.now() - 7 * 86400000) } }),
     requests.countDocuments({ ...assigned, status: 'SCHEDULED' }),
     requests.countDocuments({ ...assigned, status: 'COMPLETED' }),
     requests.countDocuments({ ...assigned, status: { $in: openStatuses } }),
     requests.find(
       { ...assigned, status: 'SCHEDULED', 'pickup.scheduledAt': dateBounds(today) },
-      { projection: { requestNumber: 1, customer: 1, status: 1, categories: 1, 'pickup.address': 1, 'pickup.scheduledDate': 1, 'pickup.scheduledTime': 1, 'pickup.scheduledAt': 1 } },
+      { projection: { isDemo: 1, requestNumber: 1, customer: 1, status: 1, categories: 1, 'pickup.address': 1, 'pickup.scheduledDate': 1, 'pickup.scheduledTime': 1, 'pickup.scheduledAt': 1 } },
     ).sort({ 'pickup.scheduledAt': 1, _id: 1 }).limit(100).toArray(),
     requests.find(
       assigned,
-      { projection: { requestNumber: 1, customer: 1, status: 1, categories: 1, 'pickup.scheduledDate': 1, 'pickup.preferredDate': 1, createdAt: 1, updatedAt: 1 } },
+      { projection: { isDemo: 1, requestNumber: 1, customer: 1, status: 1, categories: 1, 'pickup.scheduledDate': 1, 'pickup.preferredDate': 1, createdAt: 1, updatedAt: 1 } },
     ).sort({ updatedAt: -1, createdAt: -1, _id: -1 }).limit(6).toArray(),
     requests.aggregate([
       { $match: assigned },
@@ -88,6 +88,7 @@ export async function getOperatorDashboard(req, res) {
 
   const actual = actualTotals[0] ?? {};
   const mapRequest = (request) => ({
+    isDemo: request.isDemo === true,
     requestNumber: request.requestNumber,
     customerName: request.customer?.name ?? request.pickup?.contactName ?? 'Customer',
     categories: (request.categories ?? []).map((category) => ({

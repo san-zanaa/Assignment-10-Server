@@ -34,6 +34,7 @@ function categoryId(req, res) {
 function isActive(record) { return record.active === true; }
 function categorySummary(category) {
   return {
+    isDemo: category.isDemo === true,
     id: String(category._id),
     name: typeof category.name === 'string' ? category.name : '',
     description: typeof category.description === 'string' ? category.description : '',
@@ -43,7 +44,9 @@ function categorySummary(category) {
     updatedAt: category.updatedAt,
   };
 }
-function nameKey(name) { return name.trim().toLocaleLowerCase('en'); }
+export function nameKey(name, isDemo) {
+  return (isDemo ? 'demo:' : '') + name.trim().toLocaleLowerCase('en');
+}
 async function ensureNameIndex(categories) {
   await categories.createIndex({ nameKey: 1 }, {
     name: 'unique_category_name_key',
@@ -51,10 +54,27 @@ async function ensureNameIndex(categories) {
     partialFilterExpression: { nameKey: { $type: 'string' } },
   });
 }
-async function duplicateName(categories, name, exceptId) {
-  const filter = { name: { $regex: `^${RegExp.escape(name.trim())}$`, $options: 'i' } };
+async function duplicateName(categories, scope, name, exceptId) {
+  const filter = { ...scope, name: { $regex: `^${RegExp.escape(name.trim())}$`, $options: 'i' } };
   if (exceptId) filter._id = { $ne: exceptId };
   return Boolean(await categories.findOne(filter, { projection: { _id: 1 } }));
+}
+
+export async function publicCategories(_req, res) {
+  const records = await mongoose.connection.db.collection('categories')
+    .find({ active: true }, { projection: { name: 1, description: 1, pricePerKg: 1, isDemo: 1 } })
+    .sort({ name: 1, _id: 1 }).toArray();
+  const categories = new Map();
+  for (const record of records) {
+    if (typeof record.name !== 'string' || !record.name.trim()) continue;
+    const key = nameKey(record.name);
+    if (record.isDemo && categories.has(key)) continue;
+    categories.set(key, {
+      id: String(record._id), name: record.name, description: record.description,
+      pricePerKg: record.pricePerKg, isDemo: record.isDemo === true,
+    });
+  }
+  return privateResponse(res, [...categories.values()]);
 }
 
 export async function listAdminCategories(req, res) {
@@ -62,17 +82,17 @@ export async function listAdminCategories(req, res) {
   if (!parsed.success) return invalid(res, 'Invalid category filters');
   const query = parsed.data;
   const categories = mongoose.connection.db.collection('categories');
-  const filter = {};
+  const filter = { ...req.dataScope };
   if (query.status === 'ACTIVE') filter.active = true;
   if (query.status === 'INACTIVE') filter.active = { $ne: true };
   if (query.search) filter.name = { $regex: RegExp.escape(query.search), $options: 'i' };
   const [totalCategories, activeCategories, inactiveCategories, pricingConfigurations, total, records] = await Promise.all([
-    categories.countDocuments({}),
-    categories.countDocuments({ active: true }),
-    categories.countDocuments({ active: { $ne: true } }),
-    categories.countDocuments({ pricePerKg: { $type: 'number', $gte: 0, $lte: maximumPrice } }),
+    categories.countDocuments(req.dataScope),
+    categories.countDocuments({ ...req.dataScope, active: true }),
+    categories.countDocuments({ ...req.dataScope, active: { $ne: true } }),
+    categories.countDocuments({ ...req.dataScope, pricePerKg: { $type: 'number', $gte: 0, $lte: maximumPrice } }),
     categories.countDocuments(filter),
-    categories.find(filter, { projection: { name: 1, description: 1, pricePerKg: 1, active: 1, createdAt: 1, updatedAt: 1 } })
+    categories.find(filter, { projection: { isDemo: 1, name: 1, description: 1, pricePerKg: 1, active: 1, createdAt: 1, updatedAt: 1 } })
       .sort(query.sort === 'oldest' ? { createdAt: 1, _id: 1 } : query.sort === 'newest' ? { createdAt: -1, _id: -1 } : query.sort === 'name_desc' ? { name: -1, _id: 1 } : { name: 1, _id: 1 })
       .skip((query.page - 1) * pageSize).limit(pageSize).toArray(),
   ]);
@@ -88,11 +108,12 @@ export async function createAdminCategory(req, res) {
   if (!parsed.success) return invalid(res, 'Check the category name, description, price and status.');
   const categories = mongoose.connection.db.collection('categories');
   await ensureNameIndex(categories);
-  if (await duplicateName(categories, parsed.data.name)) return res.status(409).json({ success: false, message: 'A category with that name already exists.' });
+  if (await duplicateName(categories, req.dataScope, parsed.data.name)) return res.status(409).json({ success: false, message: 'A category with that name already exists.' });
   const now = new Date();
   const category = {
+    isDemo: req.dataScope.isDemo === true,
     name: parsed.data.name,
-    nameKey: nameKey(parsed.data.name),
+    nameKey: nameKey(parsed.data.name, req.dataScope.isDemo === true),
     description: parsed.data.description,
     pricePerKg: parsed.data.pricePerKg,
     active: parsed.data.active,
@@ -116,14 +137,14 @@ export async function updateAdminCategory(req, res) {
   const categories = mongoose.connection.db.collection('categories');
   await ensureNameIndex(categories);
   const ids = identifiers(id);
-  const current = await categories.findOne({ _id: { $in: ids } }, { projection: { _id: 1 } });
+  const current = await categories.findOne({ ...req.dataScope, _id: { $in: ids } }, { projection: { _id: 1 } });
   if (!current) return res.status(404).json({ success: false, message: 'Category not found' });
-  if (await duplicateName(categories, parsed.data.name, current._id)) return res.status(409).json({ success: false, message: 'A category with that name already exists.' });
+  if (await duplicateName(categories, req.dataScope, parsed.data.name, current._id)) return res.status(409).json({ success: false, message: 'A category with that name already exists.' });
   try {
     const updated = await categories.findOneAndUpdate(
-      { _id: current._id },
-      { $set: { ...parsed.data, nameKey: nameKey(parsed.data.name), updatedAt: new Date() } },
-      { returnDocument: 'after', projection: { name: 1, nameKey: 1, description: 1, pricePerKg: 1, active: 1, createdAt: 1, updatedAt: 1 } }
+      { ...req.dataScope, _id: current._id },
+      { $set: { ...parsed.data, nameKey: nameKey(parsed.data.name, req.dataScope.isDemo === true), updatedAt: new Date() } },
+      { returnDocument: 'after', projection: { isDemo: 1, name: 1, nameKey: 1, description: 1, pricePerKg: 1, active: 1, createdAt: 1, updatedAt: 1 } }
     );
     return privateResponse(res, categorySummary(updated));
   } catch (error) {
@@ -139,9 +160,9 @@ export async function updateAdminCategoryStatus(req, res) {
   if (!parsed.success) return invalid(res, 'Choose a valid category status.');
   const categories = mongoose.connection.db.collection('categories');
   const updated = await categories.findOneAndUpdate(
-    { _id: { $in: identifiers(id) } },
+    { ...req.dataScope, _id: { $in: identifiers(id) } },
     { $set: { active: parsed.data.active, updatedAt: new Date() } },
-    { returnDocument: 'after', projection: { name: 1, description: 1, pricePerKg: 1, active: 1, createdAt: 1, updatedAt: 1 } }
+    { returnDocument: 'after', projection: { isDemo: 1, name: 1, description: 1, pricePerKg: 1, active: 1, createdAt: 1, updatedAt: 1 } }
   );
   if (!updated) return res.status(404).json({ success: false, message: 'Category not found' });
   return privateResponse(res, categorySummary(updated));

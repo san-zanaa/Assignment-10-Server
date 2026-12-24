@@ -25,6 +25,7 @@ const requestNumberSchema = z
   .max(100)
   .regex(/^[A-Za-z0-9_-]+$/);
 const listProjection = {
+  isDemo: 1,
   requestNumber: 1,
   status: 1,
   paymentStatus: 1,
@@ -57,7 +58,7 @@ const detailProjection = {
 };
 
 function ownerFilter(req) {
-  return { customerId: { $in: identifiers(req.customerId) } };
+  return { ...req.dataScope, customerId: { $in: identifiers(req.customerId) } };
 }
 
 function requestFilter(req, res) {
@@ -92,6 +93,7 @@ function dateRange(query) {
 function requestSummary(request) {
   return {
     id: String(request._id),
+    isDemo: request.isDemo === true,
     requestNumber: request.requestNumber,
     status: request.status,
     paymentStatus: request.paymentStatus,
@@ -199,6 +201,7 @@ export async function getCustomerRequest(req, res) {
       {
         projection: {
           _id: 0,
+          isDemo: 1,
           status: 1,
           amount: 1,
           createdAt: 1,
@@ -252,7 +255,7 @@ export async function cancelCustomerRequest(req, res) {
     },
     {
       returnDocument: 'after',
-      projection: { requestNumber: 1, status: 1, cancelledAt: 1 },
+      projection: { isDemo: 1, requestNumber: 1, status: 1, cancelledAt: 1 },
     }
   );
   if (updated)
@@ -262,7 +265,7 @@ export async function cancelCustomerRequest(req, res) {
       cancelledAt: updated.cancelledAt,
     });
   const existing = await requests.findOne(filter, {
-    projection: { requestNumber: 1, status: 1, cancelledAt: 1 },
+    projection: { isDemo: 1, requestNumber: 1, status: 1, cancelledAt: 1 },
   });
   if (!existing) return requestNotFound(res);
   if (existing.status === 'CANCELLED')

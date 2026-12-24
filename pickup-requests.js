@@ -11,7 +11,7 @@ const currency = 'BDT';
 const idSchema = z.string().trim().min(1).max(100);
 export const twoDecimals = (value) =>
   Math.abs(value * 100 - Math.round(value * 100)) < 0.000001;
-const pickupSchema = z
+export const pickupSchema = z
   .object({
     idempotencyKey: z.uuid(),
     categories: z
@@ -68,17 +68,23 @@ export function isSelectableCategory(record) {
   return record?.active === true && bookableCategory(record);
 }
 
-export async function pickupOptions(_req, res) {
+export function calculateFee(lines, weightField) {
+  const total = lines.reduce((sum, line) =>
+    sum + Math.round(line[weightField] * 100) * Math.round(line.unitPrice * 100), 0);
+  return Math.round(total / 100) / 100;
+}
+
+export async function pickupOptions(req, res) {
   const db = mongoose.connection.db;
   const [categories, areas] = await Promise.all([
     db
       .collection('categories')
-      .find({ active: true }, { projection: { name: 1, pricePerKg: 1, active: 1 } })
+      .find({ ...req.dataScope, active: true }, { projection: { name: 1, pricePerKg: 1, active: 1 } })
       .sort({ name: 1, _id: 1 })
       .toArray(),
     db
       .collection('serviceAreas')
-      .find({ active: true }, { projection: { name: 1, active: 1 } })
+      .find({ ...req.dataScope, active: true }, { projection: { name: 1, active: 1 } })
       .sort({ name: 1, _id: 1 })
       .toArray(),
   ]);
@@ -141,6 +147,7 @@ function requestResponse(res, request, replayed) {
   return res.status(replayed ? 200 : 201).json({
     success: true,
     data: {
+      isDemo: request.isDemo === true,
       id: String(request._id),
       requestNumber: request.requestNumber,
       status: request.status,
@@ -182,7 +189,7 @@ export async function createPickupRequest(req, res) {
     .digest('hex');
   const db = mongoose.connection.db;
   const requests = db.collection('collectionRequests');
-  const ownerKey = { customerId: req.customerId, idempotencyKey };
+  const ownerKey = { ...req.dataScope, customerId: req.customerId, idempotencyKey };
   const existing = await requests.findOne(ownerKey);
   if (existing) return replayResponse(res, existing, payloadHash);
 
@@ -208,6 +215,7 @@ export async function createPickupRequest(req, res) {
               identifiers(line.categoryId)
             ),
           },
+          ...req.dataScope,
           active: true,
         },
         { projection: { name: 1, pricePerKg: 1, active: 1 } }
@@ -216,7 +224,7 @@ export async function createPickupRequest(req, res) {
     db
       .collection('serviceAreas')
       .findOne(
-        { _id: { $in: identifiers(details.serviceAreaId) }, active: true },
+        { ...req.dataScope, _id: { $in: identifiers(details.serviceAreaId) }, active: true },
         { projection: { name: 1, active: 1 } }
       ),
   ]);
@@ -242,14 +250,9 @@ export async function createPickupRequest(req, res) {
           'One or more waste categories are unavailable or do not have a configured price. Refresh the form and select active categories.',
       });
 
-  let hundredthMinorUnits = 0;
   const snapshots = details.categories.map((line) => {
     const category = catalog.get(line.categoryId);
     const unitPrice = category.pricePerKg;
-    // Integer hundredths preserve two-decimal BDT and kg precision. Round the
-    // final sum to the nearest paisa once, rather than rounding individual lines.
-    hundredthMinorUnits +=
-      Math.round(line.estimatedWeight * 100) * Math.round(unitPrice * 100);
     return {
       categoryId: String(category._id),
       categoryName: category.name.trim(),
@@ -262,6 +265,7 @@ export async function createPickupRequest(req, res) {
   const now = new Date();
   const request = {
     ...ownerKey,
+    isDemo: req.dataScope?.isDemo === true,
     payloadHash,
     requestNumber: `ECO-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`,
     customer: {
@@ -269,7 +273,7 @@ export async function createPickupRequest(req, res) {
       email: req.customerProfile.email,
     },
     categories: snapshots,
-    estimatedFee: Math.round(hundredthMinorUnits / 100) / 100,
+    estimatedFee: calculateFee(snapshots, 'estimatedWeight'),
     currency,
     pickup: {
       contactName: details.contactName,

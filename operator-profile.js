@@ -3,7 +3,7 @@ import { identifiers } from './customer-dashboard.js';
 import { adminOperatorProfileSchema } from './admin-operators.js';
 
 export const operatorProfileSchema = adminOperatorProfileSchema;
-const projection = { name: 1, email: 1, image: 1, createdAt: 1, active: 1, banned: 1 };
+const projection = { isDemo: 1, name: 1, email: 1, image: 1, createdAt: 1, active: 1, banned: 1 };
 
 function operatorProfileFilter(operatorId) {
   return { _id: { $in: identifiers(operatorId) }, role: 'operator', active: { $ne: false }, banned: { $ne: true } };
@@ -13,6 +13,7 @@ function result(res, user) {
   if (!user) return res.status(403).json({ success: false, message: 'Operator profile access is unavailable.' });
   res.set('Cache-Control', 'private, no-store');
   return res.json({ success: true, data: {
+    ...(user.isDemo === true ? { isDemo: true } : {}),
     id: String(user._id),
     name: typeof user.name === 'string' ? user.name : '',
     email: typeof user.email === 'string' ? user.email : '',

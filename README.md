@@ -21,6 +21,30 @@ Set `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `ADMIN_ROLE=ADMIN` in the backend's igno
 
 The command uses Better Auth registration for password hashing and promotes only the newly created account to the stored `admin` role. If the configured email already belongs to an Admin, the command succeeds without changing the account or password. It refuses an email belonging to any other role or an initial setup when a different Admin already exists. Public registration stays customer-only. Use the common `/login` page to sign in.
 
+## Demo data
+
+Use a MongoDB replica set or Atlas database shared with the Next.js app. Start the frontend with `npm run dev` and configure the backend's ignored `.env` with the existing Admin's `ADMIN_EMAIL` and `ADMIN_PASSWORD`, the MongoDB connection and the trusted local or HTTPS Better Auth origin. Put two distinct random passwords of 16 to 128 characters in the backend's ignored `.env.demo` or `.env`.
+
+```dotenv
+DEMO_CUSTOMER_PASSWORD=
+DEMO_OPERATOR_PASSWORD=
+```
+
+Run `npm run seed:demo` from either repository. Start Express with `npm run dev` for the dashboards. The CLI uses an ordinary Admin sign-in for Better Auth account creation and signs out afterwards. It refuses account conflicts and checks the credential records. New catalogs, requests and payments are written in a transaction. A retry reuses existing demo records, including edits, and leaves existing passwords alone. The command prints counts only and has no reset option.
+
+| Login at /login | Role | Password variable |
+| --- | --- | --- |
+| demo.customer.01@ecocycle.test through demo.customer.10@ecocycle.test | Customer | DEMO_CUSTOMER_PASSWORD |
+| demo.operator.01@ecocycle.test through demo.operator.04@ecocycle.test | Operator | DEMO_OPERATOR_PASSWORD |
+| demo.operator.05@ecocycle.test | Inactive operator | Random inaccessible credential |
+| Existing Admin | Admin | Existing Admin password |
+
+The first customer and operator have examples for scheduling, weight recording, payment history and partial recycling. Phones and areas are pickup snapshots. The operator profile has no permanent territory field. Demo payments show simulated verification dates for reporting. The seed never contacts a payment provider. Recycling is embedded in the requests. Admin settings belong to the existing Admin.
+
+Admin reads and writes default to live data. Select **View demo data** on the Admin dashboard or send `X-EcoCycle-Data: demo` with an Admin JWT. Customer and operator requests use their stored account's `isDemo` flag and ownership checks regardless of headers. Active public categories are served by `GET /api/public/categories` with a demo flag. Real entries take precedence for matching names. Demo prices and areas stay out of real bookings.
+
+Run `node --test` for the fixture and API regression tests. Use the analytics custom date range to see all six months of history. Dates are relative to the original seed run.
+
 ## Customer dashboard overview
 
 `GET /api/customer/dashboard?requestsPage=1&paymentsPage=1` returns customer-owned overview metrics and up to five requests and payments per page. Send a Better Auth JWT as `Authorization: Bearer <token>`. Express verifies the token using the Next.js `/api/auth/jwks` endpoint, checks issuer and audience, confirms the live session and customer role, and scopes every domain query to the verified user ID. Responses are private and uncached.
@@ -75,9 +99,9 @@ No payment gateway is configured in this backend. The endpoint reads existing re
 
 Both endpoints require the existing customer JWT and live session verification.
 
-- `GET /api/customer/pickup-options` returns active `categories` with valid numeric two-decimal `pricePerKg` (BDT) and active `serviceAreas`; both use `_id`, `name`, and `active`. Unpriced categories cannot be booked. The response includes the booking limits and current Bangladesh date. No default catalogue is seeded.
+- `GET /api/customer/pickup-options` returns active `categories` with valid numeric two-decimal `pricePerKg` (BDT) and active `serviceAreas`; both use `_id`, `name`, and `active`. Unpriced categories cannot be booked. The response includes the booking limits and current Bangladesh date. The optional demo catalogue is available to demo accounts.
 - `POST /api/customer/requests` accepts `idempotencyKey` (UUID), `categories` (one to ten lines with `categoryId`, numeric `estimatedWeight` in kg, and optional `notes`), `contactName`, `phone`, `serviceAreaId`, `address`, `preferredDate` (`YYYY-MM-DD`), `preferredTime` (`HH:mm` in Bangladesh), and optional `instructions`. Extra fields such as owner, prices, status and operator are rejected. Preferred date/time must be in the future. Estimated weight is 0.01–10,000 kg per category, with two-decimal precision.
 - The server calculates the sum of weight times price using integer hundredths and rounds the total once to the nearest paisa; it snapshots `categoryName`, `unitPrice`, `estimatedWeight`, `notes` and `processingStatus: PENDING`. The request contains `customerId`, authenticated `customer` snapshot, `pickup` contact/address/area/time/instructions, `estimatedFee`, `currency: BDT`, `requestNumber`, `status: REQUESTED`, `paymentStatus: UNPAID` and timestamps.
 - New submissions return HTTP 201 with the saved request ID, request number, status, payment status and estimated fee. Identical replays return HTTP 200 with the original record; conflicting payloads for the same customer and idempotency key return HTTP 409. The first submission ensures unique request-number and customer/idempotency indexes plus the customer history index.
 
-Booking is available only when real active priced categories and service areas exist. Payment gateway verification and notifications remain future phases. Recycling processing requires an existing paid request.
+Booking requires active priced categories and service areas in the account's dataset. Payment gateway verification and notifications remain future phases. Recycling processing requires an existing paid request.

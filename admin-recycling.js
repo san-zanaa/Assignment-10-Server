@@ -56,15 +56,15 @@ export function summarizeAdminRecycling(records) {
   };
 }
 
-export function adminRecyclingBaseStages() {
+export function adminRecyclingBaseStages(scope) {
   return [
-    { $match: { status: { $in: statuses }, 'categories.actualWeight': { $type: 'number', $gte: 0, $lte: maximumWeightKg } } },
+    { $match: { ...scope, status: { $in: statuses }, 'categories.actualWeight': { $type: 'number', $gte: 0, $lte: maximumWeightKg } } },
     { $unwind: { path: '$categories', includeArrayIndex: 'categoryIndex' } },
     { $match: { 'categories.actualWeight': { $type: 'number', $gte: 0, $lte: maximumWeightKg } } },
     {
       $project: {
         _id: 0,
-        requestNumber: 1,
+        isDemo: 1, requestNumber: 1,
         status: 1,
         customer: 1,
         operator: 1,
@@ -105,6 +105,7 @@ export function adminRecyclingBaseStages() {
 }
 function safeRecord(record) {
   return {
+    isDemo: record.isDemo === true,
     requestNumber: record.requestNumber,
     categoryIndex: record.categoryIndex,
     customer: { name: typeof record.customer?.name === 'string' ? record.customer.name : 'Customer', email: typeof record.customer?.email === 'string' ? record.customer.email : '' },
@@ -130,7 +131,7 @@ export async function listAdminRecycling(req, res) {
   const query = parsed.data;
   const collection = mongoose.connection.db.collection('collectionRequests');
   const [records, stats] = await Promise.all([
-    collection.aggregate([...adminRecyclingBaseStages(),
+    collection.aggregate([...adminRecyclingBaseStages(req.dataScope),
       ...(query.search ? [{ $match: { $or: [
         { requestNumber: { $regex: RegExp.escape(query.search), $options: 'i' } },
         { 'customer.name': { $regex: RegExp.escape(query.search), $options: 'i' } },
@@ -144,8 +145,8 @@ export async function listAdminRecycling(req, res) {
       { $sort: query.sort === 'date_asc' ? { collectionDate: 1, requestNumber: 1, categoryIndex: 1 } : query.sort === 'weight_asc' ? { actualWeight: 1, requestNumber: 1, categoryIndex: 1 } : query.sort === 'weight_desc' ? { actualWeight: -1, requestNumber: -1, categoryIndex: -1 } : { collectionDate: -1, requestNumber: -1, categoryIndex: -1 } },
       { $facet: { items: [{ $skip: (query.page - 1) * pageSize }, { $limit: pageSize }], total: [{ $count: 'count' }] } },
     ]).toArray(),
-    collection.aggregate([...adminRecyclingBaseStages(), { $facet: {
-      records: [{ $project: { requestNumber: 1, status: 1, categoryName: 1, actualWeight: 1, recyclableWeight: 1, nonRecyclableWeight: 1, processingStatus: 1, collectionDate: 1 } }],
+    collection.aggregate([...adminRecyclingBaseStages(req.dataScope), { $facet: {
+      records: [{ $project: { isDemo: 1, requestNumber: 1, status: 1, categoryName: 1, actualWeight: 1, recyclableWeight: 1, nonRecyclableWeight: 1, processingStatus: 1, collectionDate: 1 } }],
       categories: [{ $group: { _id: '$categoryName' } }, { $sort: { _id: 1 } }],
     } }]).toArray(),
   ]);
@@ -159,7 +160,7 @@ export async function getAdminRecyclingRecord(req, res) {
   const params = z.object({ requestNumber: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/), categoryIndex: z.coerce.number().int().min(0).max(99) }).safeParse(req.params);
   if (!params.success) return res.status(400).json({ success: false, message: 'Invalid recycling record ID' });
   const records = await mongoose.connection.db.collection('collectionRequests').aggregate([
-    { $match: { requestNumber: params.data.requestNumber, status: { $in: statuses } } },
+    { $match: { ...req.dataScope, requestNumber: params.data.requestNumber, status: { $in: statuses } } },
     { $unwind: { path: '$categories', includeArrayIndex: 'categoryIndex' } },
     { $match: { categoryIndex: params.data.categoryIndex, 'categories.actualWeight': { $type: 'number', $gte: 0, $lte: maximumWeightKg } } },
     ...adminRecyclingBaseStages().slice(3),

@@ -47,8 +47,8 @@ const validSplit = { $and: [
   { $eq: [{ $round: [{ $add: [validNumber('$recyclableWeight'), validNumber('$nonRecyclableWeight')] }, 2] }, { $round: [validNumber('$actualWeight'), 2] }] },
 ] };
 
-function collectionPipelines(from, to) {
-  const base = [...adminRecyclingBaseStages(), { $match: dateFilter(from, to, 'collectionDate') }];
+function collectionPipelines(from, to, scope) {
+  const base = [...adminRecyclingBaseStages(scope), { $match: dateFilter(from, to, 'collectionDate') }];
   return {
     overview: [...base, { $group: {
       _id: null,
@@ -106,10 +106,11 @@ export async function getAdminAnalytics(req, res) {
   const requests = db.collection('collectionRequests');
   const users = db.collection('user');
   const payments = db.collection('payments');
-  const requestDate = dateFilter(range.from, range.to, 'createdAt');
-  const collections = collectionPipelines(range.from, range.to);
+  const scope = req.dataScope;
+  const requestDate = { ...scope, ...dateFilter(range.from, range.to, 'createdAt') };
+  const collections = collectionPipelines(range.from, range.to, scope);
   const [userCounts, requestSummary, requestStatuses, categoryRequests, areaRequests, requestTrend, customerActivity, completion, collectionOverview, collectionCategories, collectionAreas, collectionTrend, operatorRows, operatorAssignments, revenueStats, revenueMethods, revenueTrend, revenueMonthly, customerTrend, activeOperatorCount] = await Promise.all([
-    users.aggregate([{ $facet: {
+    users.aggregate([{ $match: scope }, { $facet: {
       customers: [{ $match: { role: { $in: ['customer', null] } } }, { $count: 'count' }],
       activeCustomers: [{ $match: { role: { $in: ['customer', null] }, active: { $ne: false }, banned: { $ne: true } } }, { $count: 'count' }],
       operators: [{ $match: { role: 'operator' } }, { $count: 'count' }],
@@ -119,24 +120,24 @@ export async function getAdminAnalytics(req, res) {
     requests.aggregate([{ $match: requestDate }, { $group: { _id: '$status', count: { $sum: 1 } } }, { $sort: { count: -1, _id: 1 } }]).toArray(),
     requests.aggregate([{ $match: requestDate }, { $unwind: '$categories' }, { $group: { _id: { $ifNull: ['$categories.categoryName', 'Unspecified category'] }, count: { $sum: 1 }, estimatedWeight: { $sum: { $cond: [{ $and: [{ $isNumber: '$categories.estimatedWeight' }, { $gte: ['$categories.estimatedWeight', 0] }, { $lte: ['$categories.estimatedWeight', 10000] }] }, '$categories.estimatedWeight', 0] } } } }, { $sort: { count: -1, _id: 1 } }]).toArray(),
     requests.aggregate([{ $match: requestDate }, { $group: { _id: { $ifNull: ['$pickup.serviceAreaName', 'Unspecified area'] }, count: { $sum: 1 } } }, { $sort: { count: -1, _id: 1 } }]).toArray(),
-    requests.aggregate([...timelineStages(range.from, range.to)]).toArray(),
+    requests.aggregate([{ $match: scope }, ...timelineStages(range.from, range.to)]).toArray(),
     requests.aggregate([{ $match: { ...requestDate, customerId: { $exists: true } } }, { $group: { _id: '$customerId', requests: { $sum: 1 }, completed: { $sum: { $cond: [{ $eq: ['$status', 'COMPLETED'] }, 1, 0] } } } }, { $group: { _id: null, customersWithRequests: { $sum: 1 }, completedCustomers: { $sum: { $cond: [{ $gt: ['$completed', 0] }, 1, 0] } }, repeatCustomers: { $sum: { $cond: [{ $gt: ['$requests', 1] }, 1, 0] } } } }]).toArray(),
-    requests.aggregate(completionStages(range.from, range.to)).toArray(),
+    requests.aggregate([{ $match: scope }, ...completionStages(range.from, range.to)]).toArray(),
     requests.aggregate(collections.overview).toArray(),
     requests.aggregate(collections.categoryBreakdown).toArray(),
     requests.aggregate(collections.serviceAreaBreakdown).toArray(),
     requests.aggregate(collections.monthly).toArray(),
     requests.aggregate(collections.operators).toArray(),
     requests.aggregate([{ $match: { ...requestDate, 'operator.id': { $type: 'string' } } }, { $group: { _id: { id: '$operator.id', name: '$operator.name' }, assignedRequestCount: { $sum: 1 }, completedRequestCount: { $sum: { $cond: [{ $eq: ['$status', 'COMPLETED'] }, 1, 0] } } } }, { $sort: { completedRequestCount: -1, assignedRequestCount: -1, '_id.name': 1 } }]).toArray(),
-    payments.aggregate([{ $facet: {
+    payments.aggregate([{ $match: scope }, { $facet: {
       attempts: [{ $match: requestDate }, { $group: { _id: null, successful: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'PAID'] }, { $eq: [{ $type: '$verifiedAt' }, 'date'] }] }, 1, 0] } }, pending: { $sum: { $cond: [{ $in: ['$status', ['UNPAID', 'PENDING']] }, 1, 0] } }, failed: { $sum: { $cond: [{ $eq: ['$status', 'FAILED'] }, 1, 0] } } } }],
       revenue: [{ $match: { status: 'PAID', verifiedAt: dateFilter(range.from, range.to, 'verifiedAt').verifiedAt, amount: { $type: 'number', $gte: 0 } } }, { $group: { _id: null, amount: { $sum: '$amount' }, count: { $sum: 1 } } }],
     } }]).toArray(),
-    payments.aggregate([{ $match: { status: 'PAID', verifiedAt: dateFilter(range.from, range.to, 'verifiedAt').verifiedAt, amount: { $type: 'number', $gte: 0 }, paymentMethod: { $type: 'string' } } }, { $group: { _id: '$paymentMethod', amount: { $sum: '$amount' }, count: { $sum: 1 } } }, { $sort: { amount: -1, _id: 1 } }]).toArray(),
-    payments.aggregate([{ $match: { status: 'PAID', verifiedAt: dateFilter(range.from, range.to, 'verifiedAt').verifiedAt, amount: { $type: 'number', $gte: 0 } } }, { $group: { _id: { $dateToString: { date: '$verifiedAt', format: '%Y-%m-%d', timezone: 'Asia/Dhaka' } }, amount: { $sum: '$amount' }, count: { $sum: 1 } } }, { $sort: { _id: 1 } }]).toArray(),
-    payments.aggregate([{ $match: { status: 'PAID', verifiedAt: dateFilter(range.from, range.to, 'verifiedAt').verifiedAt, amount: { $type: 'number', $gte: 0 } } }, { $group: { _id: { $dateToString: { date: '$verifiedAt', format: '%Y-%m', timezone: 'Asia/Dhaka' } }, amount: { $sum: '$amount' }, count: { $sum: 1 } } }, { $sort: { _id: 1 } }]).toArray(),
+    payments.aggregate([{ $match: { ...scope, status: 'PAID', verifiedAt: dateFilter(range.from, range.to, 'verifiedAt').verifiedAt, amount: { $type: 'number', $gte: 0 }, paymentMethod: { $type: 'string' } } }, { $group: { _id: '$paymentMethod', amount: { $sum: '$amount' }, count: { $sum: 1 } } }, { $sort: { amount: -1, _id: 1 } }]).toArray(),
+    payments.aggregate([{ $match: { ...scope, status: 'PAID', verifiedAt: dateFilter(range.from, range.to, 'verifiedAt').verifiedAt, amount: { $type: 'number', $gte: 0 } } }, { $group: { _id: { $dateToString: { date: '$verifiedAt', format: '%Y-%m-%d', timezone: 'Asia/Dhaka' } }, amount: { $sum: '$amount' }, count: { $sum: 1 } } }, { $sort: { _id: 1 } }]).toArray(),
+    payments.aggregate([{ $match: { ...scope, status: 'PAID', verifiedAt: dateFilter(range.from, range.to, 'verifiedAt').verifiedAt, amount: { $type: 'number', $gte: 0 } } }, { $group: { _id: { $dateToString: { date: '$verifiedAt', format: '%Y-%m', timezone: 'Asia/Dhaka' } }, amount: { $sum: '$amount' }, count: { $sum: 1 } } }, { $sort: { _id: 1 } }]).toArray(),
     users.aggregate([{ $match: { role: { $in: ['customer', null] }, ...requestDate } }, { $group: { _id: { $dateToString: { date: '$createdAt', format: '%Y-%m-%d', timezone: 'Asia/Dhaka' } }, count: { $sum: 1 } } }, { $sort: { _id: 1 } }]).toArray(),
-    users.countDocuments({ role: 'operator', active: { $ne: false }, banned: { $ne: true } }),
+    users.countDocuments({ ...scope, role: 'operator', active: { $ne: false }, banned: { $ne: true } }),
   ]);
   const user = userCounts[0] ?? {};
   const reqStats = requestSummary[0] ?? {};
@@ -151,6 +152,7 @@ export async function getAdminAnalytics(req, res) {
   const knownOperatorIds = new Set(operatorPerformance.map((item) => item.id));
   for (const item of operatorRows) if (!knownOperatorIds.has(item._id.id)) operatorPerformance.push({ id: item._id.id, name: item._id.name || 'Operator', assignedRequestCount: 0, completedRequestCount: item.completedRequestCount, actualCollectedWeight: item.actualWeight });
   return privateResponse(res, {
+    isDemo: scope?.isDemo === true,
     range,
     overview: {
       totalCustomers: user.customers?.[0]?.count ?? 0,

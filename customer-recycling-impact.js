@@ -96,6 +96,7 @@ export function buildCustomerImpact(requests) {
         months.set(month, current + line.recyclable);
       }
       recentRecords.push({
+        isDemo: request.isDemo === true,
         requestNumber: request.requestNumber,
         categoryName: line.name,
         actualWeight: line.actual / 100,
@@ -157,12 +158,12 @@ function privateResponse(res, data) {
 }
 
 export async function getCustomerRecyclingImpact(req, res) {
-  const customerFilter = customerRecyclingFilter(req.customerId);
+  const customerFilter = { ...req.dataScope, ...customerRecyclingFilter(req.customerId) };
   const requests = await mongoose.connection.db
     .collection('collectionRequests')
     .find(customerFilter, {
       projection: {
-        requestNumber: 1,
+        isDemo: 1, requestNumber: 1,
         status: 1,
         paymentStatus: 1,
         statusHistory: 1,

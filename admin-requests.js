@@ -116,6 +116,7 @@ function audit(status, adminId, at) {
 function requestSummary(request) {
   return {
     id: String(request._id),
+    isDemo: request.isDemo === true,
     requestNumber: request.requestNumber,
     customer: {
       name: request.customer?.name ?? request.pickup?.contactName ?? 'Customer',
@@ -157,7 +158,7 @@ export async function listAdminRequests(req, res) {
     return validationError(res, 'Invalid request filters or date range');
 
   const query = parsed.data;
-  const filter = {};
+  const filter = { ...req.dataScope };
   if (query.status !== 'ALL') filter.status = query.status;
   if (query.category) filter['categories.categoryName'] = query.category;
   if (query.serviceArea) filter['pickup.serviceAreaName'] = query.serviceArea;
@@ -174,11 +175,12 @@ export async function listAdminRequests(req, res) {
 
   const requests = mongoose.connection.db.collection('collectionRequests');
   const [statusGroups, total, records] = await Promise.all([
-    requests.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]).toArray(),
+    requests.aggregate([{ $match: req.dataScope }, { $group: { _id: '$status', count: { $sum: 1 } } }]).toArray(),
     requests.countDocuments(filter),
     requests
       .find(filter, {
         projection: {
+          isDemo: 1,
           requestNumber: 1,
           customer: 1,
           categories: 1,
@@ -203,8 +205,8 @@ export async function listAdminRequests(req, res) {
     allRequests += group.count;
     if (Object.hasOwn(counts, group._id)) counts[group._id] = group.count;
   }
-  const categoryNames = await requests.distinct('categories.categoryName');
-  const serviceAreas = await requests.distinct('pickup.serviceAreaName');
+  const categoryNames = await requests.distinct('categories.categoryName', req.dataScope);
+  const serviceAreas = await requests.distinct('pickup.serviceAreaName', req.dataScope);
   res.set('Cache-Control', 'private, no-store');
   return res.json({
     success: true,
@@ -237,9 +239,10 @@ export async function getAdminRequest(req, res) {
   const request = await mongoose.connection.db
     .collection('collectionRequests')
     .findOne(
-      { requestNumber: number },
+      { ...req.dataScope, requestNumber: number },
       {
         projection: {
+          isDemo: 1,
           requestNumber: 1,
           customer: 1,
           categories: 1,
@@ -281,12 +284,12 @@ export async function getAdminRequest(req, res) {
   });
 }
 
-export async function getAdminRequestOptions(_req, res) {
+export async function getAdminRequestOptions(req, res) {
   const db = mongoose.connection.db;
   const operators = await db
       .collection('user')
       .find(
-        { role: 'operator', active: { $ne: false }, banned: { $ne: true } },
+        { ...req.dataScope, role: 'operator', active: { $ne: false }, banned: { $ne: true } },
         { projection: { name: 1, email: 1, active: 1 } }
       )
       .sort({ name: 1, _id: 1 })
@@ -308,13 +311,13 @@ async function transitionRequest(req, res, allowedStatuses, update) {
   if (!number) return;
   const current = await mongoose.connection.db
     .collection('collectionRequests')
-    .findOne({ requestNumber: number }, { projection: { status: 1 } });
+    .findOne({ ...req.dataScope, requestNumber: number }, { projection: { status: 1 } });
   if (!current) return notFound(res);
   if (!allowedStatuses.includes(current.status)) return statusConflict(res);
   const result = await mongoose.connection.db
     .collection('collectionRequests')
     .findOneAndUpdate(
-      { requestNumber: number, status: { $in: allowedStatuses } },
+      { ...req.dataScope, requestNumber: number, status: { $in: allowedStatuses } },
       update,
       { returnDocument: 'after' }
     );
@@ -382,6 +385,7 @@ export async function assignAdminRequest(req, res) {
   const operator = await db.collection('user').findOne(
     {
       _id: { $in: identifiers(parsed.data.operatorId) },
+      ...req.dataScope,
       role: 'operator',
       active: { $ne: false },
       banned: { $ne: true },
@@ -393,12 +397,12 @@ export async function assignAdminRequest(req, res) {
 
   const current = await db
     .collection('collectionRequests')
-    .findOne({ requestNumber: number }, { projection: { status: 1 } });
+    .findOne({ ...req.dataScope, requestNumber: number }, { projection: { status: 1 } });
   if (!current) return notFound(res);
   if (!canAdminTransition(current.status, 'assign')) return statusConflict(res);
   const at = new Date();
   const result = await db.collection('collectionRequests').findOneAndUpdate(
-    { requestNumber: number, status: { $in: ['APPROVED', 'SCHEDULED'] } },
+    { ...req.dataScope, requestNumber: number, status: { $in: ['APPROVED', 'SCHEDULED'] } },
     {
       $set: {
         status: 'SCHEDULED',
@@ -431,13 +435,13 @@ export async function scheduleAdminRequest(req, res) {
   const db = mongoose.connection.db;
   const current = await db
     .collection('collectionRequests')
-    .findOne({ requestNumber: number }, { projection: { status: 1, operator: 1 } });
+    .findOne({ ...req.dataScope, requestNumber: number }, { projection: { status: 1, operator: 1 } });
   if (!current) return notFound(res);
   if (!canAdminTransition(current.status, 'schedule') || !current.operator)
     return statusConflict(res);
   const at = new Date();
   const result = await db.collection('collectionRequests').findOneAndUpdate(
-    { requestNumber: number, status: 'SCHEDULED', 'operator.id': current.operator.id },
+    { ...req.dataScope, requestNumber: number, status: 'SCHEDULED', 'operator.id': current.operator.id },
     {
       $set: {
         'pickup.scheduledDate': schedule.scheduledDate,

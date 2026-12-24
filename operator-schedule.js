@@ -32,6 +32,7 @@ function privateResponse(res, data) {
 
 function requestSummary(request) {
   return {
+    isDemo: request.isDemo === true,
     requestNumber: request.requestNumber,
     customerName: request.customer?.name ?? request.pickup?.contactName ?? 'Customer',
     customerPhone: request.pickup?.phone ?? '',
@@ -75,7 +76,9 @@ export async function getOperatorSchedule(req, res) {
   const query = parsed.data;
   const today = dhakaDate();
   const requests = mongoose.connection.db.collection('collectionRequests');
-  const assigned = operatorAssignedFilter(req.operatorId);
+  const assigned = { ...req.dataScope, ...operatorAssignedFilter(req.operatorId) };
+  const schedule = { ...req.dataScope, ...operatorScheduleFilter(req.operatorId, query.from, query.to) };
+  const upcomingFilter = { ...req.dataScope, ...operatorUpcomingFilter(req.operatorId, query.upcomingDate, query.status) };
   const [scheduledToday, upcomingPickups, completedPickupsToday, pendingPickups, overduePickups,
     events, upcomingTotal, upcoming] = await Promise.all([
     requests.countDocuments({ ...assigned, status: 'SCHEDULED', 'pickup.scheduledAt': { $gte: dateStart(today), $lt: nextDate(today) } }),
@@ -83,12 +86,12 @@ export async function getOperatorSchedule(req, res) {
     requests.countDocuments({ ...assigned, status: { $in: ['COLLECTED', 'AWAITING_PAYMENT', 'PAID', 'COMPLETED'] }, collectionDate: { $gte: dateStart(today), $lt: nextDate(today) } }),
     requests.countDocuments({ ...assigned, status: 'SCHEDULED' }),
     requests.countDocuments({ ...assigned, status: 'SCHEDULED', 'pickup.scheduledAt': { $lt: new Date() } }),
-    requests.find(operatorScheduleFilter(req.operatorId, query.from, query.to), { projection: {
-      requestNumber: 1, customer: 1, categories: 1, pickup: 1, status: 1,
+    requests.find(schedule, { projection: {
+      isDemo: 1, requestNumber: 1, customer: 1, categories: 1, pickup: 1, status: 1,
     } }).sort({ 'pickup.scheduledAt': 1, _id: 1 }).toArray(),
-    requests.countDocuments(operatorUpcomingFilter(req.operatorId, query.upcomingDate, query.status)),
-    requests.find(operatorUpcomingFilter(req.operatorId, query.upcomingDate, query.status), { projection: {
-      requestNumber: 1, customer: 1, categories: 1, pickup: 1, status: 1,
+    requests.countDocuments(upcomingFilter),
+    requests.find(upcomingFilter, { projection: {
+      isDemo: 1, requestNumber: 1, customer: 1, categories: 1, pickup: 1, status: 1,
     } }).sort({ 'pickup.scheduledAt': 1, _id: 1 }).limit(20).toArray(),
   ]);
 

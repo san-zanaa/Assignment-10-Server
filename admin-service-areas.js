@@ -23,14 +23,16 @@ function areaId(req, res) {
   return parsed.data;
 }
 function summary(area, totalPickupRequests = 0) {
-  return { id: String(area._id), name: typeof area.name === 'string' ? area.name : '', active: area.active === true, createdAt: area.createdAt, updatedAt: area.updatedAt, totalPickupRequests };
+  return { isDemo: area.isDemo === true, id: String(area._id), name: typeof area.name === 'string' ? area.name : '', active: area.active === true, createdAt: area.createdAt, updatedAt: area.updatedAt, totalPickupRequests };
 }
-function nameKey(name) { return name.trim().toLocaleLowerCase('en'); }
+export function nameKey(name, isDemo) {
+  return (isDemo ? 'demo:' : '') + name.trim().toLocaleLowerCase('en');
+}
 async function ensureNameIndex(areas) {
   await areas.createIndex({ nameKey: 1 }, { name: 'unique_service_area_name_key', unique: true, partialFilterExpression: { nameKey: { $type: 'string' } } });
 }
-async function hasDuplicateName(areas, name, exceptId) {
-  const filter = { name: { $regex: `^${RegExp.escape(name.trim())}$`, $options: 'i' } };
+async function hasDuplicateName(areas, scope, name, exceptId) {
+  const filter = { ...scope, name: { $regex: `^${RegExp.escape(name.trim())}$`, $options: 'i' } };
   if (exceptId) filter._id = { $ne: exceptId };
   return Boolean(await areas.findOne(filter, { projection: { _id: 1 } }));
 }
@@ -42,26 +44,26 @@ export async function listAdminServiceAreas(req, res) {
   const db = mongoose.connection.db;
   const areas = db.collection('serviceAreas');
   const requests = db.collection('collectionRequests');
-  const filter = {};
+  const filter = { ...req.dataScope };
   if (query.status === 'ACTIVE') filter.active = true;
   if (query.status === 'INACTIVE') filter.active = { $ne: true };
   if (query.search) filter.name = { $regex: RegExp.escape(query.search), $options: 'i' };
   const [totalServiceAreas, activeServiceAreas, inactiveServiceAreas, distinctRequestAreaIds, total, records] = await Promise.all([
-    areas.countDocuments({}),
-    areas.countDocuments({ active: true }),
-    areas.countDocuments({ active: { $ne: true } }),
-    requests.distinct('pickup.serviceAreaId'),
+    areas.countDocuments(req.dataScope),
+    areas.countDocuments({ ...req.dataScope, active: true }),
+    areas.countDocuments({ ...req.dataScope, active: { $ne: true } }),
+    requests.distinct('pickup.serviceAreaId', req.dataScope),
     areas.countDocuments(filter),
-    areas.find(filter, { projection: { name: 1, active: 1, createdAt: 1, updatedAt: 1 } })
+    areas.find(filter, { projection: { isDemo: 1, name: 1, active: 1, createdAt: 1, updatedAt: 1 } })
       .sort(query.sort === 'oldest' ? { createdAt: 1, _id: 1 } : query.sort === 'newest' ? { createdAt: -1, _id: -1 } : query.sort === 'name_desc' ? { name: -1, _id: 1 } : { name: 1, _id: 1 })
       .skip((query.page - 1) * pageSize).limit(pageSize).toArray(),
   ]);
   const areasWithPickupRequests = distinctRequestAreaIds.length
-    ? await areas.countDocuments({ _id: { $in: distinctRequestAreaIds.flatMap(identifiers) } })
+    ? await areas.countDocuments({ ...req.dataScope, _id: { $in: distinctRequestAreaIds.flatMap(identifiers) } })
     : 0;
   const ids = records.flatMap((area) => identifiers(String(area._id)));
   const requestGroups = ids.length ? await requests.aggregate([
-    { $match: { 'pickup.serviceAreaId': { $in: ids } } },
+    { $match: { ...req.dataScope, 'pickup.serviceAreaId': { $in: ids } } },
     { $group: { _id: { $toString: '$pickup.serviceAreaId' }, total: { $sum: 1 } } },
   ]).toArray() : [];
   const counts = new Map(requestGroups.map((group) => [String(group._id), group.total]));
@@ -77,9 +79,9 @@ export async function createAdminServiceArea(req, res) {
   if (!parsed.success) return invalid(res, 'Enter a service area name and status.');
   const areas = mongoose.connection.db.collection('serviceAreas');
   await ensureNameIndex(areas);
-  if (await hasDuplicateName(areas, parsed.data.name)) return res.status(409).json({ success: false, message: 'A service area with that name already exists.' });
+  if (await hasDuplicateName(areas, req.dataScope, parsed.data.name)) return res.status(409).json({ success: false, message: 'A service area with that name already exists.' });
   const now = new Date();
-  const area = { name: parsed.data.name, nameKey: nameKey(parsed.data.name), active: parsed.data.active, createdAt: now, updatedAt: now };
+  const area = { isDemo: req.dataScope.isDemo === true, name: parsed.data.name, nameKey: nameKey(parsed.data.name, req.dataScope.isDemo === true), active: parsed.data.active, createdAt: now, updatedAt: now };
   try {
     const inserted = await areas.insertOne(area);
     return res.status(201).json({ success: true, data: summary({ ...area, _id: inserted.insertedId }) });
@@ -96,14 +98,14 @@ export async function updateAdminServiceArea(req, res) {
   if (!parsed.success) return invalid(res, 'Enter a service area name.');
   const areas = mongoose.connection.db.collection('serviceAreas');
   await ensureNameIndex(areas);
-  const current = await areas.findOne({ _id: { $in: identifiers(id) } }, { projection: { _id: 1 } });
+  const current = await areas.findOne({ ...req.dataScope, _id: { $in: identifiers(id) } }, { projection: { _id: 1 } });
   if (!current) return res.status(404).json({ success: false, message: 'Service area not found' });
-  if (await hasDuplicateName(areas, parsed.data.name, current._id)) return res.status(409).json({ success: false, message: 'A service area with that name already exists.' });
+  if (await hasDuplicateName(areas, req.dataScope, parsed.data.name, current._id)) return res.status(409).json({ success: false, message: 'A service area with that name already exists.' });
   try {
     const updated = await areas.findOneAndUpdate(
-      { _id: current._id },
-      { $set: { name: parsed.data.name, nameKey: nameKey(parsed.data.name), updatedAt: new Date() } },
-      { returnDocument: 'after', projection: { name: 1, active: 1, createdAt: 1, updatedAt: 1 } }
+      { ...req.dataScope, _id: current._id },
+      { $set: { name: parsed.data.name, nameKey: nameKey(parsed.data.name, req.dataScope.isDemo === true), updatedAt: new Date() } },
+      { returnDocument: 'after', projection: { isDemo: 1, name: 1, active: 1, createdAt: 1, updatedAt: 1 } }
     );
     return response(res, summary(updated));
   } catch (error) {
@@ -119,9 +121,9 @@ export async function updateAdminServiceAreaStatus(req, res) {
   if (!parsed.success) return invalid(res, 'Choose a valid service area status.');
   const areas = mongoose.connection.db.collection('serviceAreas');
   const updated = await areas.findOneAndUpdate(
-    { _id: { $in: identifiers(id) } },
+    { ...req.dataScope, _id: { $in: identifiers(id) } },
     { $set: { active: parsed.data.active, updatedAt: new Date() } },
-    { returnDocument: 'after', projection: { name: 1, active: 1, createdAt: 1, updatedAt: 1 } }
+    { returnDocument: 'after', projection: { isDemo: 1, name: 1, active: 1, createdAt: 1, updatedAt: 1 } }
   );
   if (!updated) return res.status(404).json({ success: false, message: 'Service area not found' });
   return response(res, summary(updated));

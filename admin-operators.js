@@ -36,6 +36,7 @@ function listFilter(query) {
 function summary(user, counts = {}) {
   const restricted = user.banned === true;
   return {
+    isDemo: user.isDemo === true,
     id: String(user._id),
     name: typeof user.name === 'string' ? user.name : '',
     email: typeof user.email === 'string' ? user.email : '',
@@ -51,11 +52,11 @@ function summary(user, counts = {}) {
 function idValues(users) { return users.flatMap((user) => identifiers(String(user._id))); }
 function statsByOperator(groups) { return new Map(groups.map((group) => [String(group._id), group])); }
 
-async function assignmentsFor(users) {
+async function assignmentsFor(users, scope) {
   const ids = idValues(users);
   if (!ids.length) return new Map();
   const groups = await mongoose.connection.db.collection('collectionRequests').aggregate([
-    { $match: { 'operator.id': { $in: ids } } },
+    { $match: { ...scope, 'operator.id': { $in: ids } } },
     { $sort: { updatedAt: -1, createdAt: -1, _id: -1 } },
     { $group: {
       _id: { $toString: '$operator.id' },
@@ -74,23 +75,23 @@ export async function listAdminOperators(req, res) {
   const db = mongoose.connection.db;
   const users = db.collection('user');
   const requests = db.collection('collectionRequests');
-  const base = operatorFilter();
+  const base = { ...req.dataScope, ...operatorFilter() };
   const [totalOperators, activeOperators, inactiveOperators, operators, completedPickups, assignedOperatorIds] = await Promise.all([
     users.countDocuments(base),
     users.countDocuments({ ...base, active: { $ne: false }, banned: { $ne: true } }),
     users.countDocuments({ ...base, active: false, banned: { $ne: true } }),
-    users.find(listFilter(query), { projection: { name: 1, email: 1, image: 1, createdAt: 1, updatedAt: 1, active: 1, banned: 1 } })
+    users.find({ ...req.dataScope, ...listFilter(query) }, { projection: { isDemo: 1, name: 1, email: 1, image: 1, createdAt: 1, updatedAt: 1, active: 1, banned: 1 } })
       .sort(query.sort === 'oldest' ? { createdAt: 1, _id: 1 } : query.sort === 'name_asc' ? { name: 1, _id: 1 } : query.sort === 'name_desc' ? { name: -1, _id: 1 } : { createdAt: -1, _id: -1 })
       .skip((query.page - 1) * pageSize).limit(pageSize).toArray(),
-    requests.countDocuments({ 'operator.id': { $exists: true }, status: 'COMPLETED' }),
-    requests.distinct('operator.id', { status: { $in: busyStatuses }, 'operator.id': { $exists: true } }),
+    requests.countDocuments({ ...req.dataScope, 'operator.id': { $exists: true }, status: 'COMPLETED' }),
+    requests.distinct('operator.id', { ...req.dataScope, status: { $in: busyStatuses }, 'operator.id': { $exists: true } }),
   ]);
-  const perOperator = await assignmentsFor(operators);
+  const perOperator = await assignmentsFor(operators, req.dataScope);
   const currentlyAssignedOperators = assignedOperatorIds.length
     ? await users.countDocuments({ ...base, active: { $ne: false }, banned: { $ne: true }, _id: { $in: assignedOperatorIds.flatMap(identifiers) } })
     : 0;
   const availableOperators = Math.max(0, activeOperators - currentlyAssignedOperators);
-  const filter = listFilter(query);
+  const filter = { ...req.dataScope, ...listFilter(query) };
   const total = await users.countDocuments(filter);
   return response(res, {
     stats: { totalOperators, activeOperators, inactiveOperators, currentlyAssignedOperators, availableOperators, completedPickups },
@@ -99,22 +100,22 @@ export async function listAdminOperators(req, res) {
   });
 }
 
-async function findOperator(id) {
+async function findOperator(id, scope) {
   return mongoose.connection.db.collection('user').findOne(
-    { _id: { $in: identifiers(id) }, role: 'operator' },
-    { projection: { name: 1, email: 1, image: 1, createdAt: 1, updatedAt: 1, active: 1, banned: 1 } }
+    { ...scope, _id: { $in: identifiers(id) }, role: 'operator' },
+    { projection: { isDemo: 1, name: 1, email: 1, image: 1, createdAt: 1, updatedAt: 1, active: 1, banned: 1 } }
   );
 }
 
 export async function getAdminOperator(req, res) {
   const id = operatorId(req, res);
   if (!id) return;
-  const operator = await findOperator(id);
+  const operator = await findOperator(id, req.dataScope);
   if (!operator) return res.status(404).json({ success: false, message: 'Operator not found' });
   const requests = mongoose.connection.db.collection('collectionRequests');
-  const assigned = { 'operator.id': String(operator._id) };
+  const assigned = { ...req.dataScope, 'operator.id': String(operator._id) };
   const [history, currentCount, completedCount] = await Promise.all([
-    requests.find(assigned, { projection: { requestNumber: 1, customer: 1, status: 1, 'pickup.address': 1, 'pickup.serviceAreaName': 1, 'categories.categoryName': 1, 'categories.actualWeight': 1, 'categories.estimatedWeight': 1, createdAt: 1, updatedAt: 1 } }).sort({ updatedAt: -1, createdAt: -1, _id: -1 }).limit(20).toArray(),
+    requests.find(assigned, { projection: { isDemo: 1, requestNumber: 1, customer: 1, status: 1, 'pickup.address': 1, 'pickup.serviceAreaName': 1, 'categories.categoryName': 1, 'categories.actualWeight': 1, 'categories.estimatedWeight': 1, createdAt: 1, updatedAt: 1 } }).sort({ updatedAt: -1, createdAt: -1, _id: -1 }).limit(20).toArray(),
     requests.countDocuments({ ...assigned, status: { $in: busyStatuses } }),
     requests.countDocuments({ ...assigned, status: 'COMPLETED' }),
   ]);
@@ -123,6 +124,7 @@ export async function getAdminOperator(req, res) {
     serviceArea: null,
     phone: null,
     requests: history.map((item) => ({
+      isDemo: item.isDemo === true,
       requestNumber: item.requestNumber,
       customerName: item.customer?.name,
       status: item.status,
@@ -141,9 +143,9 @@ export async function updateAdminOperatorProfile(req, res) {
   const parsed = adminOperatorProfileSchema.safeParse(req.body);
   if (!parsed.success) return invalid(res, 'Enter a name between 2 and 100 characters.');
   const updated = await mongoose.connection.db.collection('user').findOneAndUpdate(
-    { _id: { $in: identifiers(id) }, role: 'operator' },
+    { ...req.dataScope, _id: { $in: identifiers(id) }, role: 'operator' },
     { $set: { name: parsed.data.name, updatedAt: new Date() } },
-    { returnDocument: 'after', projection: { name: 1, email: 1, image: 1, createdAt: 1, updatedAt: 1, active: 1, banned: 1 } }
+    { returnDocument: 'after', projection: { isDemo: 1, name: 1, email: 1, image: 1, createdAt: 1, updatedAt: 1, active: 1, banned: 1 } }
   );
   if (!updated) return res.status(404).json({ success: false, message: 'Operator not found' });
   return response(res, summary(updated));
@@ -154,16 +156,16 @@ export async function updateAdminOperatorStatus(req, res) {
   if (!id) return;
   const parsed = adminOperatorStatusSchema.safeParse(req.body);
   if (!parsed.success) return invalid(res, 'Choose a valid operator account status.');
-  const current = await findOperator(id);
+  const current = await findOperator(id, req.dataScope);
   if (!current) return res.status(404).json({ success: false, message: 'Operator not found' });
   if (current.banned === true) return res.status(409).json({ success: false, message: 'This account is restricted by authentication settings and cannot be changed here.' });
   const requests = mongoose.connection.db.collection('collectionRequests');
-  const activeAssigned = await requests.countDocuments({ 'operator.id': String(current._id), status: { $in: busyStatuses } });
+  const activeAssigned = await requests.countDocuments({ ...req.dataScope, 'operator.id': String(current._id), status: { $in: busyStatuses } });
   if (!parsed.data.active && activeAssigned > 0) return res.status(409).json({ success: false, message: `This operator still has ${activeAssigned} active assigned request(s). Reassign or complete them before deactivation.` });
   const updated = await mongoose.connection.db.collection('user').findOneAndUpdate(
-    { _id: current._id, role: 'operator', banned: { $ne: true } },
+    { ...req.dataScope, _id: current._id, role: 'operator', banned: { $ne: true } },
     { $set: { active: parsed.data.active, updatedAt: new Date() } },
-    { returnDocument: 'after', projection: { name: 1, email: 1, image: 1, createdAt: 1, updatedAt: 1, active: 1, banned: 1 } }
+    { returnDocument: 'after', projection: { isDemo: 1, name: 1, email: 1, image: 1, createdAt: 1, updatedAt: 1, active: 1, banned: 1 } }
   );
   if (!updated) return res.status(409).json({ success: false, message: 'Operator account changed. Refresh and try again.' });
   return response(res, summary(updated));
