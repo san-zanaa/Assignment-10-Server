@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
-import { pickupOptions, createPickupRequest } from './pickup-requests.js';
+import { pickupOptions, estimatePickupRequest, createPickupRequest } from './pickup-requests.js';
 
 test('pickup options and submission retain the active field in MongoDB projections', async (t) => {
   const previousDb = mongoose.connection.db;
@@ -54,4 +54,39 @@ test('pickup options and submission retain the active field in MongoDB projectio
   assert.equal(saved.categories[0].unitPrice, 12.5);
   assert.equal(saved.estimatedFee, 25);
   assert.equal(saved.pickup.serviceAreaId, area._id);
+});
+
+test('pickup estimate uses current active database prices and rejects client totals', async (t) => {
+  const previousDb = mongoose.connection.db;
+  t.after(() => { mongoose.connection.db = previousDb; });
+  const category = { _id: 'category-1', name: 'Paper', pricePerKg: 12.5, active: true };
+  mongoose.connection.db = {
+    collection(name) {
+      assert.equal(name, 'categories');
+      return { find: (filter) => ({ toArray: async () => {
+        assert.equal(filter.active, true);
+        return [category];
+      } }) };
+    },
+  };
+  const response = () => ({
+    statusCode: 200, body: undefined,
+    set() {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; },
+  });
+
+  const result = response();
+  await estimatePickupRequest({ body: { categories: [{ categoryId: category._id, estimatedWeight: 2 }] } }, result);
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(result.body.data.lines, [{
+    categoryId: category._id,
+    categoryName: 'Paper',
+    estimatedWeight: 2,
+    unitPrice: 12.5,
+    estimatedFee: 25,
+  }]);
+  assert.equal(result.body.data.estimatedFee, 25);
+
+  const tampered = response();
+  await estimatePickupRequest({ body: { categories: [{ categoryId: category._id, estimatedWeight: 2, unitPrice: 0.01 }] } }, tampered);
+  assert.equal(tampered.statusCode, 400);
 });

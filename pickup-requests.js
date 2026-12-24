@@ -53,6 +53,15 @@ export const pickupSchema = z
     instructions: z.string().trim().max(1000).optional().default(''),
   })
   .strict();
+export const pickupEstimateSchema = z.object({
+  categories: z.array(z.object({
+    categoryId: idSchema,
+    estimatedWeight: z.number().min(0.01).max(maxWeight).refine(twoDecimals, 'Use up to two decimal places'),
+  }).strict()).min(1).max(maxCategories).refine(
+    (lines) => new Set(lines.map((line) => line.categoryId)).size === lines.length,
+    'Select each category only once',
+  ),
+}).strict();
 
 function bookableCategory(record) {
   return (
@@ -81,7 +90,7 @@ export async function pickupOptions(req, res) {
   const [categories, areas] = await Promise.all([
     db
       .collection('categories')
-      .find({ ...req.dataScope, active: true }, { projection: { name: 1, pricePerKg: 1, active: 1 } })
+      .find({ ...req.dataScope, active: true }, { projection: { name: 1, description: 1, pricePerKg: 1, active: 1 } })
       .sort({ name: 1, _id: 1 })
       .toArray(),
     db
@@ -99,6 +108,7 @@ export async function pickupOptions(req, res) {
         .map((category) => ({
           id: String(category._id),
           name: category.name.trim(),
+          ...(typeof category.description === 'string' && category.description.trim() ? { description: category.description.trim() } : {}),
           pricePerKg: category.pricePerKg,
         })),
       serviceAreas: areas
@@ -110,6 +120,33 @@ export async function pickupOptions(req, res) {
       minDate: new Date(Date.now() + 6 * 3600000).toISOString().slice(0, 10),
     },
   });
+}
+
+export async function estimatePickupRequest(req, res) {
+  const parsed = pickupEstimateSchema.safeParse(req.body);
+  if (!parsed.success)
+    return res.status(400).json({ success: false, message: 'Check the selected categories and estimated weights.' });
+  const db = mongoose.connection.db;
+  const categories = await db.collection('categories').find({
+    _id: { $in: parsed.data.categories.flatMap((line) => identifiers(line.categoryId)) },
+    ...req.dataScope,
+    active: true,
+  }, { projection: { name: 1, pricePerKg: 1, active: 1 } }).toArray();
+  const catalog = new Map(categories.filter(isSelectableCategory).map((category) => [String(category._id), category]));
+  if (parsed.data.categories.some((line) => !catalog.has(line.categoryId)))
+    return res.status(422).json({ success: false, message: 'One or more waste categories are unavailable or no longer have a configured price. Refresh and choose active categories.' });
+  const lines = parsed.data.categories.map((line) => {
+    const category = catalog.get(line.categoryId);
+    return {
+      categoryId: String(category._id),
+      categoryName: category.name.trim(),
+      estimatedWeight: line.estimatedWeight,
+      unitPrice: category.pricePerKg,
+      estimatedFee: calculateFee([{ estimatedWeight: line.estimatedWeight, unitPrice: category.pricePerKg }], 'estimatedWeight'),
+    };
+  });
+  res.set('Cache-Control', 'private, no-store');
+  return res.json({ success: true, data: { lines, estimatedFee: calculateFee(lines, 'estimatedWeight'), currency } });
 }
 
 let indexesPromise;

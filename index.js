@@ -10,7 +10,7 @@ import { collectOperatorRequest, getOperatorRequest, listOperatorRequests, recor
 import { getOperatorSchedule } from './operator-schedule.js';
 import { listOperatorHistory } from './operator-history.js';
 import { getOperatorProfile, updateOperatorProfile } from './operator-profile.js';
-import { pickupOptions, createPickupRequest } from './pickup-requests.js';
+import { pickupOptions, estimatePickupRequest, createPickupRequest } from './pickup-requests.js';
 import { listCustomerRequests, getCustomerRequest, cancelCustomerRequest } from './customer-requests.js';
 import { listCustomerPayments } from './customer-payments.js';
 import { getCustomerRecyclingImpact } from './customer-recycling-impact.js';
@@ -116,6 +116,7 @@ app.get('/api/operator/history', requireOperator, listOperatorHistory);
 app.get('/api/operator/profile', requireOperator, getOperatorProfile);
 app.patch('/api/operator/profile', requireOperator, updateOperatorProfile);
 app.get('/api/customer/pickup-options', requireCustomer, pickupOptions);
+app.post('/api/customer/pickup-options/estimate', requireCustomer, estimatePickupRequest);
 app.post('/api/customer/requests', requireCustomer, createPickupRequest);
 app.get('/api/customer/requests', requireCustomer, listCustomerRequests);
 app.get('/api/customer/requests/:requestNumber', requireCustomer, getCustomerRequest);
