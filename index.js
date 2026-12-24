@@ -48,6 +48,7 @@ import {
   updateAdminServiceArea,
   updateAdminServiceAreaStatus,
 } from './admin-service-areas.js';
+import { listBuybackRates, updateBuybackRate } from './buyback-rates.js';
 import { getAdminPayment, listAdminPayments } from './admin-payments.js';
 import { getAdminRecyclingRecord, listAdminRecycling } from './admin-recycling.js';
 import { getAdminAnalytics } from './admin-analytics.js';
@@ -163,6 +164,8 @@ app.get('/api/admin/operators', requireAdmin, listAdminOperators);
 app.get('/api/admin/operators/:operatorId', requireAdmin, getAdminOperator);
 app.patch('/api/admin/operators/:operatorId/profile', requireAdmin, updateAdminOperatorProfile);
 app.patch('/api/admin/operators/:operatorId/status', requireAdmin, updateAdminOperatorStatus);
+app.get('/api/admin/buyback-rates', requireAdmin, listBuybackRates);
+app.patch('/api/admin/buyback-rates/:id', requireAdmin, updateBuybackRate);
 app.get('/api/admin/categories', requireAdmin, listAdminCategories);
 app.post('/api/admin/categories', requireAdmin, createAdminCategory);
 app.patch('/api/admin/categories/:categoryId', requireAdmin, updateAdminCategory);
