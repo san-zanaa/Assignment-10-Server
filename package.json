@@ -7,7 +7,7 @@
     "start": "node index.js",
     "dev": "node --watch index.js",
     "check": "node --check index.js && node --check seed-mirpur-fees.js && node --check buyback-rates.js && node --check seed-buyback-rates.js && node --check seed-admin.js && node --check seed-demo.js && node --check seed-bangladesh-service-areas.js && node --check bangladesh-service-area-data.js && node --check service-area-hierarchy.js && node --check service-area-hierarchy.test.js && node --check demo-data.js && node --check notifications.js && node --check notifications.test.js && node --check email-templates.js && node --check email-notifications.js && node --check email-notifications.test.js && node --check pickup-requests.js && node --check pickup-requests.test.js && node --check admin-service-areas.js && node --check admin-requests.js && node --check customer-requests.js && node --check operator-requests.js && node --check stripe-config.js && node --check stripe-payments.js && node --check stripe-payments.test.js",
-    "test": "node --test notifications.test.js email-notifications.test.js stripe-payments.test.js pickup-requests.test.js admin-service-areas.test.js service-area-hierarchy.test.js",
+    "test": "node --test notifications.test.js email-notifications.test.js stripe-payments.test.js pickup-requests.test.js admin-service-areas.test.js service-area-hierarchy.test.js demo-data.test.js",
     "seed:admin": "node seed-admin.js",
     "seed:buyback": "node seed-buyback-rates.js",
     "seed:mirpur-fees": "node seed-mirpur-fees.js",

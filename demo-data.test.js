@@ -4,7 +4,6 @@ import mongoose from 'mongoose';
 import { accounts, categories, areas, makePickup, scenarios } from './demo-data.js';
 import { balanced } from './recycling-rules.js';
 import { calculateFee } from './pickup-requests.js';
-import { requestStatuses } from './admin-requests.js';
 
 test('demo scenarios preserve ownership, saved pricing, lifecycle and recycling rules', () => {
   const now = new Date('2026-12-24T06:00:00Z');
@@ -17,10 +16,20 @@ test('demo scenarios preserve ownership, saved pricing, lifecycle and recycling 
   const records = scenarios(now).map(scenario =>
     makePickup(scenario, catalog, serviceAreas, customers, operators, 'admin', now));
   const requests = records.map(record => record.request);
-  assert.deepEqual(new Set(requests.map(req => req.status)), new Set(requestStatuses));
+  assert.equal(requests.some(req => ['PAID', 'COMPLETED'].includes(req.status)), false);
+  assert.ok(requests.some(req => req.status === 'AWAITING_PAYMENT'));
   assert.equal(new Set(requests.map(req => req.requestNumber)).size, requests.length);
-  assert.deepEqual(new Set(records.filter(r => r.payment).map(r => r.payment.status)),
-    new Set(['PAID', 'PENDING', 'UNPAID', 'FAILED']));
+  const paymentCounts = records.filter(r => r.payment).reduce((counts, { payment }) => {
+    counts[payment.status] = (counts[payment.status] ?? 0) + 1;
+    return counts;
+  }, {});
+  assert.deepEqual(paymentCounts, { PENDING: 26, UNPAID: 1, FAILED: 1 });
+  const recyclingNotes = records.flatMap(({ request }) => request.categories)
+    .map(line => line.processingNotes ?? '').join(' ');
+  for (const material of [
+    'PET bottles', 'Hard plastic', 'Mixed plastic', 'Newspaper', 'Books and notebooks',
+    'Cardboard', 'Iron and steel', 'Aluminium', 'Glass bottles and jars',
+  ]) assert.ok(recyclingNotes.includes(material), `Missing demo material: ${material}`);
   for (const { request, payment } of records) {
     assert.equal(request.isDemo, true);
     assert.ok(customers.some(user => user._id.equals(request.customerId)));
@@ -38,20 +47,27 @@ test('demo scenarios preserve ownership, saved pricing, lifecycle and recycling 
     assert.equal(request.estimatedFee, calculateFee(request.categories, 'estimatedWeight'));
     for (const line of request.categories) {
       assert.equal(catalog.find(item => item._id.equals(line.categoryId)).pricePerKg, line.unitPrice);
-      if (line.processingStatus === 'PROCESSED') {
+      if (line.actualWeight !== undefined) {
         assert.ok(balanced(line));
-        assert.equal(request.paymentStatus, 'PAID');
-        assert.equal(line.processedBy, request.operator.id);
-      } else assert.notEqual(request.status, 'COMPLETED');
+        assert.equal(line.processingStatus, 'PENDING');
+        assert.equal(line.processedAt, undefined);
+        assert.equal(line.processedBy, undefined);
+        assert.match(line.processingNotes, /demo collection awaiting processing/i);
+      }
     }
     if (payment) {
       assert.equal(payment.isDemo, true);
+      assert.equal(payment.provider, 'demo');
       assert.equal(payment.status, request.paymentStatus);
       assert.equal(payment.requestNumber, request.requestNumber);
       assert.ok(payment.customerId.equals(request.customerId));
       assert.equal(payment.amount, calculateFee(request.categories, 'actualWeight'));
       assert.equal(payment.amount, request.finalFee);
-      assert.equal(Boolean(payment.verifiedAt), payment.status === 'PAID');
+      assert.equal(payment.verifiedAt, undefined);
+      assert.equal(payment.stripeCheckoutSessionId, undefined);
+      assert.equal(payment.stripePaymentIntentId, undefined);
+      assert.equal(payment.webhookEventIds, undefined);
+      assert.notEqual(payment.status, 'PAID');
     } else assert.equal(request.paymentStatus, 'UNPAID');
   }
 });

@@ -7,6 +7,7 @@ import { accounts, categories, areas, scenarios, makePickup } from './demo-data.
 import { nameKey } from './admin-categories.js';
 import { identifiers } from './customer-dashboard.js';
 import { ensureNotificationIndexes, makeNotification } from './notifications.js';
+import { balanced } from './recycling-rules.js';
 
 config({ path: fileURLToPath(new URL('.env.demo', import.meta.url)), quiet: true });
 let origin;
@@ -116,27 +117,83 @@ async function seedRecords(db, profiles, adminId) {
   const session = await mongoose.startSession();
   try {
     return await session.withTransaction(async () => {
-      const counts = { categories: 0, serviceAreas: 0, collectionRequests: 0, payments: 0, processedLines: 0, notifications: 0 };
+      const counts = {
+        categories: 0, serviceAreas: 0,
+        collectionRequestsCreated: 0, collectionRequestsUpdated: 0,
+        paymentsCreated: 0, paymentsUpdated: 0, paymentsUnchanged: 0,
+        recyclingLines: 0, collectedWeightKg: 0, recyclableWeightKg: 0,
+        nonRecyclableWeightKg: 0, notifications: 0,
+      };
       const catalog = await insertCatalog(db.collection('categories'), categories, session, now, counts);
       const serviceAreas = await insertCatalog(db.collection('serviceAreas'), areas, session, now, counts);
       for (const scenario of scenarios(now)) {
         const { requestNumber } = scenario;
         const existing = await requests.findOne({ requestNumber }, { session });
+        const { request, payment } = makePickup(scenario, catalog, serviceAreas, customers, operators, adminId, now);
+        let requestId;
         if (existing) {
           if (existing.isDemo !== true || existing.demoKey !== requestNumber ||
               String(existing.customerId) !== String(customers[scenario.customer]._id))
             throw new SeedError(`Request number collision: ${requestNumber}.`);
-          continue;
+          requestId = existing._id;
+          const linesNeedNormalization = request.categories.some((line, index) => {
+            const saved = existing.categories?.[index];
+            if (!saved || String(saved.categoryId) !== String(line.categoryId) ||
+                saved.processingStatus !== 'PENDING' || saved.processingNotes !== line.processingNotes ||
+                saved.actualWeight !== line.actualWeight) return true;
+            return line.actualWeight !== undefined && !balanced(saved);
+          });
+          const requestNeedsNormalization = existing.status !== request.status ||
+            existing.paymentStatus !== request.paymentStatus || linesNeedNormalization ||
+            existing.status === 'PAID' || existing.status === 'COMPLETED' ||
+            existing.paymentStatus === 'PAID' || existing.categories?.some(line => line.processingStatus === 'PROCESSED');
+          if (requestNeedsNormalization) {
+            await requests.replaceOne(
+              { _id: existing._id, isDemo: true, demoKey: requestNumber },
+              { ...request, _id: existing._id, idempotencyKey: existing.idempotencyKey ?? request.idempotencyKey },
+              { session },
+            );
+            counts.collectionRequestsUpdated++;
+          }
+        } else {
+          const { insertedId } = await requests.insertOne(request, { session });
+          requestId = insertedId;
+          counts.collectionRequestsCreated++;
         }
-        const { request, payment } = makePickup(scenario, catalog, serviceAreas, customers, operators, adminId, now);
-        const { insertedId } = await requests.insertOne(request, { session });
-        counts.collectionRequests++;
-        counts.processedLines += request.categories.filter(line => line.processingStatus === 'PROCESSED').length;
         if (payment) {
-          if (await payments.findOne({ $or: [{ requestNumber }, { transactionId: payment.transactionId }] }, { session }))
-            throw new SeedError(`Payment conflict for ${requestNumber}.`);
-          await payments.insertOne({ ...payment, requestId: insertedId }, { session });
-          counts.payments++;
+          const existingPayment = await payments.findOne({ isDemo: true, demoKey: requestNumber }, { session });
+          if (existingPayment) {
+            if (existingPayment.requestNumber !== requestNumber ||
+                String(existingPayment.customerId) !== String(request.customerId))
+              throw new SeedError(`Payment conflict for ${requestNumber}.`);
+            const paymentNeedsNormalization = existingPayment.provider !== 'demo' ||
+              existingPayment.transactionId !== payment.transactionId ||
+              existingPayment.status !== payment.status || existingPayment.verifiedAt ||
+              existingPayment.stripeCheckoutSessionId || existingPayment.stripePaymentIntentId ||
+              existingPayment.webhookEventIds?.length || String(existingPayment.requestId) !== String(requestId);
+            if (paymentNeedsNormalization) {
+              await payments.replaceOne(
+                { _id: existingPayment._id, isDemo: true, demoKey: requestNumber },
+                { ...payment, requestId, _id: existingPayment._id },
+                { session },
+              );
+              counts.paymentsUpdated++;
+            } else counts.paymentsUnchanged++;
+          } else {
+            const collision = await payments.findOne({
+              $or: [{ requestNumber }, { transactionId: payment.transactionId }],
+            }, { session });
+            if (collision) throw new SeedError(`Payment conflict for ${requestNumber}.`);
+            await payments.insertOne({ ...payment, requestId }, { session });
+            counts.paymentsCreated++;
+          }
+          for (const line of request.categories) {
+            if (typeof line.actualWeight !== 'number') continue;
+            counts.recyclingLines++;
+            counts.collectedWeightKg += line.actualWeight;
+            counts.recyclableWeightKg += line.recyclableWeight;
+            counts.nonRecyclableWeightKg += line.nonRecyclableWeight;
+          }
         }
       }
       const demoRequests = await requests.find({ isDemo: true, demoKey: { $type: 'string' } }, { session }).toArray();
@@ -187,7 +244,7 @@ async function seedRecords(db, profiles, adminId) {
         const result = await notificationsCollection.bulkWrite(notifications.map((notification) => ({
           updateOne: {
             filter: { demoKey: notification.demoKey },
-            update: { $setOnInsert: notification },
+            update: { $set: notification },
             upsert: true,
           },
         })), { session, ordered: false });

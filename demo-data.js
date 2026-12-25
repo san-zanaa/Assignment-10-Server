@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { adminCategoryCreateSchema } from './admin-categories.js';
 import { serviceAreaCreateSchema } from './admin-service-areas.js';
 import { calculateFee, pickupSchema } from './pickup-requests.js';
-import { operatorWeightBodySchema, operatorRecyclingBodySchema } from './operator-requests.js';
+import { operatorWeightBodySchema } from './operator-requests.js';
 import { balanced } from './recycling-rules.js';
 
 export const categories = [
@@ -37,11 +37,11 @@ const hour = 3600000;
 const day = hour * 24;
 const shift = (date, hours) => new Date(date.getTime() + hours * hour);
 
-// Each route has one active operator. The first customer and operator share
-// examples of every actionable stage, including a partially processed pickup.
+// Demo collections remain unpaid or pending. No scenario invents a verified
+// payment or completes recycling before a genuine verified payment.
 export function scenarios(now) {
   const history = Array.from({ length: 24 }, (_, index) => ({
-    customer: index % 10, status: 'COMPLETED', daysAgo: 2 + index * 7,
+    customer: index % 10, status: 'AWAITING_PAYMENT', paymentStatus: 'PENDING', daysAgo: 1 + index % 6,
   }));
   return [...history,
     { customer: 0, status: 'REQUESTED', daysAgo: -3 },
@@ -52,7 +52,7 @@ export function scenarios(now) {
     { customer: 0, status: 'AWAITING_PAYMENT', daysAgo: 2, paymentStatus: 'UNPAID' },
     { customer: 0, status: 'AWAITING_PAYMENT', daysAgo: 3, paymentStatus: 'PENDING' },
     { customer: 0, status: 'AWAITING_PAYMENT', daysAgo: 4, paymentStatus: 'FAILED' },
-    { customer: 0, status: 'PAID', daysAgo: 5 },
+    { customer: 0, status: 'AWAITING_PAYMENT', daysAgo: 5, paymentStatus: 'PENDING' },
     { customer: 8, status: 'REJECTED', daysAgo: 1 },
     { customer: 9, status: 'CANCELLED', daysAgo: 1 },
   ].map((scenario, index) => {
@@ -82,9 +82,22 @@ export function makePickup(scenario, catalog, serviceAreas, customers, operators
     address: `Demo house ${customer + 1}, ${locations[route]}, ${area.name}`,
     serviceAreaId: String(area._id), preferredDate, preferredTime, instructions: instructions[route],
   });
-  const snapshots = details.categories.map((line, i) => ({
-    ...line, categoryName: lines[i].name, unitPrice: lines[i].pricePerKg, processingStatus: 'PENDING',
-  }));
+  const materialExamples = {
+    'Paper & cardboard': ['Newspaper', 'Books and notebooks', 'Cardboard'],
+    Plastic: ['PET bottles', 'Hard plastic', 'Mixed plastic'],
+    Glass: ['Glass bottles and jars'],
+    Metal: ['Iron and steel', 'Aluminium'],
+    Organic: ['Food scraps and garden waste'],
+    'E-waste': ['Small electronics and cables'],
+  };
+  const snapshots = details.categories.map((line, i) => {
+    const name = lines[i].name;
+    const examples = materialExamples[name] ?? [name];
+    return {
+      ...line, categoryName: name, unitPrice: lines[i].pricePerKg, processingStatus: 'PENDING',
+      processingNotes: `${examples.join(', ')}; demo collection awaiting processing.`,
+    };
+  });
   const request = {
     isDemo: true, demoKey: requestNumber, requestNumber, idempotencyKey,
     payloadHash: createHash('sha256').update(JSON.stringify(details)).digest('hex'),
@@ -133,31 +146,22 @@ export function makePickup(scenario, catalog, serviceAreas, customers, operators
   for (const { categoryIndex, actualWeight } of weights) snapshots[categoryIndex].actualWeight = actualWeight;
   request.finalFee = calculateFee(snapshots, 'actualWeight');
   advance('AWAITING_PAYMENT', shift(preferredAt, 0.5), operatorId);
-  const paid = status === 'COMPLETED' || status === 'PAID';
-  request.paymentStatus = paid ? 'PAID' : scenario.paymentStatus;
+  request.paymentStatus = scenario.paymentStatus ?? 'UNPAID';
+  const recyclableRate = 72 + ((index + 1) % 6) * 4;
+  for (const line of snapshots) {
+    const actual = Math.round(line.actualWeight * 100);
+    const recyclable = Math.round(actual * recyclableRate / 100);
+    Object.assign(line, {
+      recyclableWeight: recyclable / 100,
+      nonRecyclableWeight: (actual - recyclable) / 100,
+    });
+    if (!balanced(line)) throw new Error('Invalid demo recycling split.');
+  }
   const payment = {
     isDemo: true, demoKey: requestNumber, requestNumber, customerId: owner._id,
-    transactionId: `DEMO-TXN-${pad(index + 1)}`, currency: 'BDT', amount: request.finalFee,
-    paymentMethod: ['Mobile wallet', 'Card', 'Bank transfer'][index % 3],
+    provider: 'demo', transactionId: `DEMO-PAY-${pad(index + 1)}`, currency: 'BDT', amount: request.finalFee,
+    paymentMethod: 'Demo payment',
     status: request.paymentStatus, createdAt: shift(preferredAt, 0.75),
   };
-  if (!paid) return { request, payment };
-  // A simulated verification date belongs exclusively to the demo dataset.
-  payment.verifiedAt = shift(preferredAt, 1);
-  advance('PAID', payment.verifiedAt, String(owner._id));
-  for (const [categoryIndex, line] of snapshots.entries()) {
-    if (status === 'PAID' && categoryIndex > 0) break;
-    const actual = Math.round(line.actualWeight * 100);
-    const recyclable = Math.round(actual * (75 + (index + categoryIndex) % 6 * 4) / 100);
-    const split = { recyclableWeight: recyclable / 100, nonRecyclableWeight: (actual - recyclable) / 100 };
-    operatorRecyclingBodySchema.parse({ categoryIndex, ...split });
-    Object.assign(line, split, { processingStatus: 'PROCESSED', processedBy: operatorId,
-      processedAt: shift(preferredAt, 2 + categoryIndex) });
-    if (!balanced(line)) throw new Error('Invalid recycling split.');
-    request.updatedAt = line.processedAt;
-  }
-  if (snapshots.every(line => line.processingStatus === 'PROCESSED' && balanced(line))) {
-    advance('COMPLETED', request.updatedAt, operatorId);
-  }
   return { request, payment };
 }
