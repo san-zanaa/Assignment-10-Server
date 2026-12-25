@@ -44,6 +44,13 @@ function areaFee(category, id) {
   return category.collectionFees?.find(fee => fee.serviceAreaId === id);
 }
 
+function feeStatus(fee, name) {
+  if (['DRAFT', 'PENDING', 'APPROVED', 'DEACTIVATED'].includes(fee.status)) return fee.status;
+  if (fee.approvedAt && fee.approvedBy && fee.approvedPricePerKg === fee.pricePerKg)
+    return isSelectableCategory({ ...fee, name }) ? 'APPROVED' : 'DEACTIVATED';
+  return fee.active === true ? 'PENDING' : 'DRAFT';
+}
+
 async function saveAreaFee(req, res, category, areaId, price, active) {
   if (req.dataScope.isDemo === true) return invalid(res, 'Switch to live data to manage collection fees.');
   const existing = areaFee(category, areaId);
@@ -58,6 +65,7 @@ async function saveAreaFee(req, res, category, areaId, price, active) {
     serviceAreaId: areaId,
     pricePerKg: active === undefined ? price : existing.pricePerKg,
     active: publishing,
+    status: active === undefined ? 'DRAFT' : publishing ? 'APPROVED' : 'DEACTIVATED',
     ...(publishing && { approvedPricePerKg: price, approvedBy: req.adminId, approvedAt: now }),
   };
   const primary = category.serviceAreaId && String(category.serviceAreaId) === areaId;
@@ -153,16 +161,18 @@ export async function listAdminCategories(req, res) {
     .find({ ...req.dataScope, _id: { $in: areaIds } }, { projection: { name: 1 } }).toArray() : [];
   const areaNames = new Map(areas.map(area => [String(area._id), area.name]));
   const feeCatalog = req.dataScope.isDemo === true ? [] : await categories.find(req.dataScope, {
-    projection: { name: 1, serviceAreaId: 1, collectionFees: 1, pricePerKg: 1, active: 1, approvedAt: 1, approvedBy: 1, approvedPricePerKg: 1 },
+    projection: { name: 1, description: 1, serviceAreaId: 1, collectionFees: 1, pricePerKg: 1, active: 1, status: 1, approvedAt: 1, approvedBy: 1, approvedPricePerKg: 1 },
   }).sort({ name: 1 }).toArray();
   const feeAreas = req.dataScope.isDemo === true ? [] : await operationalAreas(req.dataScope);
   return privateResponse(res, {
     feeAreas,
     feeCatalog: feeCatalog.map(category => ({
-      id: String(category._id), name: category.name,
+      id: String(category._id), name: category.name, description: category.description ?? '',
+      active: category.active === true,
       fees: [...(category.serviceAreaId ? [category] : []), ...(category.collectionFees ?? [])].map(fee => ({
         serviceAreaId: String(fee.serviceAreaId), pricePerKg: fee.pricePerKg,
         active: isSelectableCategory({ ...fee, name: category.name }),
+        status: feeStatus(fee, category.name),
       })),
     })),
     stats: { totalCategories, activeCategories, inactiveCategories, pricingConfigurations },

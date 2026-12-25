@@ -103,5 +103,8 @@ test('only published fees matching the chosen area are returned', async (t) => {
   const options = serviceAreaId => pickupOptions({ query: { serviceAreaId } }, { set() {}, json: result => result.data });
   assert.deepEqual((await options('a')).categories, [{ id: 'paper', name: 'Paper', pricePerKg: 8, serviceAreaId: 'a' }]);
   assert.deepEqual((await options('b')).categories, []);
-  assert.deepEqual((await options()).categories, []);
+  assert.deepEqual((await options()).categories, [
+    { id: 'glass', name: 'Glass' },
+    { id: 'plastic', name: 'Plastic' },
+  ]);
 });

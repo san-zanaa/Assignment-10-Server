@@ -160,7 +160,9 @@ export async function pickupOptions(req, res) {
   const selected = areas.find(area => serviceAreaId(area) === selectedId);
   if (selectedId && !selected)
     return res.status(422).json({ success: false, message: 'This service area is unavailable. Select another area.' });
-  const available = selected ? categoriesForArea(categories, selectedId) : [];
+  const available = selected
+    ? categoriesForArea(categories, selectedId)
+    : categories.filter(category => category.active === true && typeof category.name === 'string' && category.name.trim());
   res.set('Cache-Control', 'private, no-store');
   return res.json({
     success: true,
@@ -170,8 +172,8 @@ export async function pickupOptions(req, res) {
           id: String(category._id),
           name: category.name.trim(),
           ...(typeof category.description === 'string' && category.description.trim() ? { description: category.description.trim() } : {}),
-          pricePerKg: category.pricePerKg,
-          ...(category.serviceAreaId && { serviceAreaId: String(category.serviceAreaId) }),
+          ...(selected && { pricePerKg: category.pricePerKg }),
+          ...(selected && category.serviceAreaId && { serviceAreaId: String(category.serviceAreaId) }),
         })),
       serviceAreas: areas
         .map((area) => ({ id: serviceAreaId(area), name: area.displayName.trim() })),
