@@ -3,7 +3,8 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
+import { createCustomerRequestRateLimiter } from './customer-request-rate-limit.js';
 import { requireAdmin, requireCustomer, requireOperator, customerDashboard } from './customer-dashboard.js';
 import { getOperatorDashboard } from './operator-dashboard.js';
 import { collectOperatorRequest, getOperatorRequest, listOperatorRequests, recordOperatorWeights, recordOperatorRecycling } from './operator-requests.js';
@@ -68,11 +69,14 @@ import {
 } from './stripe-payments.js';
 import { stripeStartupStatus } from './stripe-config.js';
 import { emailEnvironment, ensureEmailDeliveryIndexes } from './email-notifications.js';
+import { resolveClientOrigin } from './security-config.js';
+import { assertProductionDatabaseConfiguration } from './production-database-guard.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
-const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
+const clientUrl = resolveClientOrigin(process.env.CLIENT_URL, process.env.NODE_ENV);
 const mongoUri = process.env.MONGODB_URI || process.env.MONGODB_URL;
+assertProductionDatabaseConfiguration(process.env.NODE_ENV, mongoUri);
 
 const stripeStatus = stripeStartupStatus();
 if (stripeStatus.missing.length)
@@ -82,11 +86,16 @@ const emailStatus = emailEnvironment();
 if (!emailStatus.configured)
   console.warn('Transactional email is not configured.', { missing: [...(!emailStatus.apiKey ? ['RESEND_API_KEY'] : []), ...(!emailStatus.from ? ['EMAIL_FROM'] : [])] });
 
-app.use(helmet());
+app.use(helmet({
+  strictTransportSecurity: process.env.NODE_ENV === 'production'
+    ? { maxAge: 31536000, includeSubDomains: false, preload: false }
+    : false,
+}));
 app.use(cors({ origin: clientUrl, credentials: true }));
 // Stripe verifies the exact bytes it sent. Keep this route ahead of express.json().
 app.post('/api/payments/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), handleStripeWebhook);
-app.post('/api/customer/requests', requireCustomer, express.json({ limit: '3mb' }), createPickupRequest);
+const pickupRequestLimit = createCustomerRequestRateLimiter();
+app.post('/api/customer/requests', requireCustomer, pickupRequestLimit, express.json({ limit: '3mb' }), createPickupRequest);
 app.use(express.json());
 
 app.get('/', (_req, res) => {
@@ -128,6 +137,7 @@ const paymentInitiationLimit = rateLimit({
   limit: 5,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
+  keyGenerator: (req) => `customer:${String(req.customerId)}`,
   message: { success: false, message: 'Too many payment attempts. Wait a moment and retry.' },
 });
 app.post('/api/customer/payments/checkout', requireCustomer, paymentInitiationLimit, createCustomerCheckoutSession);
