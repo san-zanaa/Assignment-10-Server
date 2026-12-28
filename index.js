@@ -204,6 +204,10 @@ app.use((error, req, res, _next) => {
   });
 });
 
+// Vercel's Express runtime uses this default export as the function entry
+// point. app.listen() below remains the entry for local and long-running hosts.
+export default app;
+
 const server = app.listen(port, () => {
   console.log(`EcoCycle API listening on port ${port}`);
 });
@@ -227,17 +231,26 @@ async function connectDatabase() {
   }
   try {
     await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 15000 });
-    await ensureStripePaymentIndexes(mongoose.connection.db);
-    try {
-      await ensureEmailDeliveryIndexes(mongoose.connection.db.collection('emailDeliveryLogs'));
-    } catch (error) {
-      console.error('Email delivery indexes are unavailable; email dispatch will fail closed.', { errorType: error.name });
-    }
-    console.log('MongoDB connected');
   } catch (error) {
     console.error('MongoDB initial connection failed; retrying in 5 seconds.', { errorType: error.name });
     if (!stopping) retryTimer = setTimeout(connectDatabase, 5000);
+    return;
   }
+  // Index creation runs only after a successful connection. A failure here is a
+  // database-side problem (conflicting index, duplicate data, or write policy),
+  // not a connection problem, so it is reported once instead of being retried
+  // every five seconds. The next restart reattempts it.
+  try {
+    await ensureStripePaymentIndexes(mongoose.connection.db);
+  } catch (error) {
+    console.error('Payment indexes were not created; payment history queries may be degraded until the next restart.', { errorType: error.name, errorCode: error.code });
+  }
+  try {
+    await ensureEmailDeliveryIndexes(mongoose.connection.db.collection('emailDeliveryLogs'));
+  } catch (error) {
+    console.error('Email delivery indexes are unavailable; email dispatch will fail closed.', { errorType: error.name });
+  }
+  console.log('MongoDB connected');
 }
 
 void connectDatabase();
