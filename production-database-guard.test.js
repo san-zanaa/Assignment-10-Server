@@ -1,18 +1,51 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertProductionDatabaseConfiguration, databaseNameFromMongoUri } from './production-database-guard.js';
+import { assertProductionDatabaseConfiguration, databaseNameFromMongoUri, resolveMongoUri } from './production-database-guard.js';
 
 test('reads only the database name from a Mongo URI without connecting', () => {
-  assert.equal(databaseNameFromMongoUri('mongodb://user@db.example/production?retryWrites=true'), 'production');
+  assert.equal(databaseNameFromMongoUri('mongodb://user%40name:p%2Fss%3Aword@db.example/production?authSource=admin'), 'production');
   assert.equal(databaseNameFromMongoUri('mongodb+srv://db.example/ecocycle_prod'), 'ecocycle_prod');
+  assert.equal(databaseNameFromMongoUri('mongodb://db-a.example,db-b.example/ecocycle_prod'), 'ecocycle_prod');
   assert.equal(databaseNameFromMongoUri('mongodb://db.example/'), null);
 });
 
-test('production accepts a dedicated database and rejects missing or demo databases', () => {
+test('production accepts an explicit /waste path and other dedicated databases', () => {
+  for (const uri of [
+    'mongodb://db.example:27017/waste',
+    'mongodb://db-a.example,db-b.example/waste?authSource=admin',
+    'mongodb+srv://user:p%40ss@cluster.example/waste?retryWrites=true&w=majority',
+  ]) {
+    assert.equal(assertProductionDatabaseConfiguration('production', uri), 'waste');
+  }
   assert.equal(assertProductionDatabaseConfiguration('production', 'mongodb://db.example/ecocycle_prod'), 'ecocycle_prod');
-  for (const uri of [undefined, '', 'mongodb://db.example/', 'mongodb://db.example/test', 'mongodb://db.example/ecocycle_local_demo', 'mongodb://db.example/ecocycle_demo_qa']) {
+});
+
+test('production rejects missing, malformed, test and demo paths', () => {
+  for (const uri of [
+    undefined, '', 'mongodb://db.example', 'mongodb://db.example/',
+    'mongodb+srv://cluster.example/?authSource=waste',
+    'mongodb://db.example/waste/extra', 'mongodb://db.example/waste%2Ftest',
+    'mongodb://db.example/test', 'mongodb://db.example/%74est',
+    'mongodb://db.example/ecocycle_local_demo', 'mongodb://db.example/ecocycle_demo_qa',
+    'mongodb://db.example/ECOCYCLE_E2E_42', 'mongodb://db.example/ecocycle_requests_test_1',
+    'mongodb://db.example/ecocycle%5Fdemo', 'mongodb://user%ZZ:pass@db.example/prod',
+    'mongodb+srv://db-a.example,db-b.example/waste', 'https://db.example/waste',
+  ]) {
     assert.throws(() => assertProductionDatabaseConfiguration('production', uri), /dedicated production database/);
   }
+});
+
+test('production resolves the same URI for validation and connection without leaking conflicts', () => {
+  const uri = 'mongodb+srv://cluster.example/waste';
+  const env = { NODE_ENV: 'production', MONGODB_URI: uri };
+  assert.equal(resolveMongoUri(env), uri);
+  assert.equal(resolveMongoUri({ NODE_ENV: 'production', MONGODB_URL: uri }), uri);
+  assert.equal(resolveMongoUri({ ...env, MONGODB_URL: uri }), uri);
+  assert.throws(
+    () => resolveMongoUri({ ...env, MONGODB_URL: 'mongodb://other.example/waste' }),
+    { message: 'MONGODB_URI and MONGODB_URL must match when both are configured.' },
+  );
+  assert.throws(() => resolveMongoUri({ NODE_ENV: 'production' }), /dedicated production database/);
 });
 
 test('development remains usable with local and test databases', () => {

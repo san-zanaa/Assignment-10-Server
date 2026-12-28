@@ -70,13 +70,12 @@ import {
 import { stripeStartupStatus } from './stripe-config.js';
 import { emailEnvironment, ensureEmailDeliveryIndexes } from './email-notifications.js';
 import { resolveClientOrigin } from './security-config.js';
-import { assertProductionDatabaseConfiguration } from './production-database-guard.js';
+import { resolveMongoUri } from './production-database-guard.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
 const clientUrl = resolveClientOrigin(process.env.CLIENT_URL, process.env.NODE_ENV);
-const mongoUri = process.env.MONGODB_URI || process.env.MONGODB_URL;
-assertProductionDatabaseConfiguration(process.env.NODE_ENV, mongoUri);
+const mongoUri = resolveMongoUri(process.env);
 
 const stripeStatus = stripeStartupStatus();
 if (stripeStatus.missing.length)
