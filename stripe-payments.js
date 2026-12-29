@@ -36,7 +36,7 @@ export function stripeAmountMinor(value) {
 
 export async function ensureStripePaymentIndexes(db) {
   const payments = db.collection('payments');
-  if (typeof payments.createIndexes !== 'function') return;
+  if (typeof payments.createIndexes !== 'function') throw new Error('Payment indexes unavailable');
   let pending = indexPromises.get(payments);
   if (!pending) {
     pending = payments.createIndexes([
@@ -54,9 +54,8 @@ export async function ensureStripePaymentIndexes(db) {
   }
   await pending;
   const events = db.collection('stripeWebhookEvents');
-  if (typeof events.createIndex === 'function') {
-    await events.createIndex({ receivedAt: -1 }, { name: 'stripe_webhook_event_history' });
-  }
+  if (typeof events.createIndex !== 'function') throw new Error('Payment event indexes unavailable');
+  await events.createIndex({ receivedAt: -1 }, { name: 'stripe_webhook_event_history' });
 }
 
 function ownerFilter(req) {
@@ -306,6 +305,9 @@ export function createStripePaymentHandlers({
 
     let client;
     try {
+      const config = getConfig();
+      if (!config.checkoutAvailable || !config.webhookSecret)
+        return res.status(503).json({ success: false, message: 'Stripe test Checkout is not configured. Please retry after service setup.' });
       client = getStripe();
     } catch {
       return res.status(503).json({ success: false, message: 'Stripe test Checkout is not configured. Please retry after service setup.' });

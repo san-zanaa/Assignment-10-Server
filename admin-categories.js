@@ -53,6 +53,8 @@ function feeStatus(fee, name) {
 
 async function saveAreaFee(req, res, category, areaId, price, active) {
   if (req.dataScope.isDemo === true) return invalid(res, 'Switch to live data to manage collection fees.');
+  if (category.serviceAreaId && String(category.serviceAreaId) !== areaId)
+    return invalid(res, 'This category belongs to a different service area.');
   const existing = areaFee(category, areaId);
   const publishing = active === true;
   if (active !== undefined && !existing) return invalid(res, 'Save a collection fee before changing its status.');
@@ -68,11 +70,17 @@ async function saveAreaFee(req, res, category, areaId, price, active) {
     status: active === undefined ? 'DRAFT' : publishing ? 'APPROVED' : 'DEACTIVATED',
     ...(publishing && { approvedPricePerKg: price, approvedBy: req.adminId, approvedAt: now }),
   };
-  const primary = category.serviceAreaId && String(category.serviceAreaId) === areaId;
+  const primary = Boolean(category.serviceAreaId);
+  const collectionFees = [...(category.collectionFees ?? []).filter(entry => entry.serviceAreaId !== areaId), fee];
+  const withdrawnLastFee = !publishing && existing?.active === true &&
+    !collectionFees.some(entry => isSelectableCategory({ ...entry, name: category.name }));
   const change = primary
     ? { $set: { ...fee, updatedAt: now }, ...(!publishing && { $unset: { approvedBy: '', approvedAt: '', approvedPricePerKg: '' } }) }
     : { $set: {
-        collectionFees: [...(category.collectionFees ?? []).filter(entry => entry.serviceAreaId !== areaId), fee],
+        collectionFees,
+        // Publishing is an explicit approval, never a side effect of saving a draft.
+        ...(publishing && { active: true }),
+        ...(withdrawnLastFee && { active: false }),
         updatedAt: now,
       } };
   const saved = await mongoose.connection.db.collection('categories').findOneAndUpdate(
@@ -131,7 +139,7 @@ export async function publicCategories(_req, res) {
     if (record.isDemo && categories.has(key)) continue;
     categories.set(key, {
       id: String(record._id), name: record.name, description: record.description,
-      ...(!record.serviceAreaId && { pricePerKg: record.pricePerKg }), isDemo: record.isDemo === true,
+      ...(!record.serviceAreaId && !record.collectionFees?.length && { pricePerKg: record.pricePerKg }), isDemo: record.isDemo === true,
     });
   }
   return privateResponse(res, [...categories.values()]);
@@ -169,6 +177,7 @@ export async function listAdminCategories(req, res) {
     feeCatalog: feeCatalog.map(category => ({
       id: String(category._id), name: category.name, description: category.description ?? '',
       active: category.active === true,
+      ...(category.serviceAreaId && { serviceAreaId: String(category.serviceAreaId) }),
       fees: [...(category.serviceAreaId ? [category] : []), ...(category.collectionFees ?? [])].map(fee => ({
         serviceAreaId: String(fee.serviceAreaId), pricePerKg: fee.pricePerKg,
         active: isSelectableCategory({ ...fee, name: category.name }),
@@ -188,6 +197,8 @@ export async function createAdminCategory(req, res) {
   const parsed = adminCategoryCreateSchema.safeParse(req.body);
   if (!parsed.success) return invalid(res, 'Check the category name, description, price and status.');
   const categories = mongoose.connection.db.collection('categories');
+  if (parsed.data.active && req.dataScope.isDemo !== true)
+    return invalid(res, 'Save the category as inactive and approve a service-area fee before publishing.');
   await ensureNameIndex(categories);
   if (await duplicateName(categories, req.dataScope, parsed.data.name)) return res.status(409).json({ success: false, message: 'A category with that name already exists.' });
   const now = new Date();
@@ -261,6 +272,14 @@ export async function updateAdminCategoryStatus(req, res) {
   if (serviceAreaId) return saveAreaFee(req, res, current, serviceAreaId, approvedPricePerKg, active);
   const now = new Date();
   const change = { active, updatedAt: now };
+  if (active && !current.serviceAreaId && current.isDemo !== true) {
+    const areas = await operationalAreas(req.dataScope);
+    const hasApprovedFee = current.collectionFees?.some(fee =>
+      areas.some(area => area.id === fee.serviceAreaId) &&
+      isSelectableCategory({ ...fee, name: current.name }, fee.serviceAreaId)
+    );
+    if (!hasApprovedFee) return invalid(res, 'Approve a collection fee for an operational service area first.');
+  }
   if (active && current.serviceAreaId) {
     if (!(await operationalAreas(req.dataScope)).some(area => area.id === String(current.serviceAreaId)))
       return invalid(res, 'Choose an operational service area.');

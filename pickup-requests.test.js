@@ -93,7 +93,8 @@ test('only published fees matching the chosen area are returned', async (t) => {
   const areas = ['a', 'b'].map(_id => ({ _id, name: _id, active: true }));
   const fee = { serviceAreaId: 'a', pricePerKg: 8, active: true, approvedPricePerKg: 8, approvedAt: new Date(), approvedBy: 'admin' };
   const categories = [
-    { _id: 'paper', name: 'Paper', collectionFees: [fee, { ...fee, serviceAreaId: 'b', active: false }] },
+    { _id: 'paper', name: 'Paper', active: true, collectionFees: [fee, { ...fee, serviceAreaId: 'b', active: false }] },
+    { _id: 'hidden', name: 'Hidden', active: false, collectionFees: [fee] },
     { _id: 'glass', name: 'Glass', ...fee, approvedPricePerKg: 7 },
     { _id: 'plastic', name: 'Plastic', active: true, pricePerKg: 5 },
   ];
@@ -104,6 +105,7 @@ test('only published fees matching the chosen area are returned', async (t) => {
   assert.deepEqual((await options('a')).categories, [{ id: 'paper', name: 'Paper', pricePerKg: 8, serviceAreaId: 'a' }]);
   assert.deepEqual((await options('b')).categories, []);
   assert.deepEqual((await options()).categories, [
+    { id: 'paper', name: 'Paper' },
     { id: 'glass', name: 'Glass' },
     { id: 'plastic', name: 'Plastic' },
   ]);

@@ -125,8 +125,18 @@ function ownerFilter(req) {
   return {
     recipientId: { $in: identifiers(req.authUserId) },
     recipientRole: req.authRole,
-    isDemo: req.dataScope.isDemo,
+    // Admin notifications belong to the authenticated account, not to the
+    // currently selected operational dataset. Legacy Admin notices may not
+    // have an isDemo marker, so keep them visible in either Admin view.
+    ...(req.authRole === 'admin' ? {} : { isDemo: req.dataScope.isDemo }),
   };
+}
+
+async function ensureNotificationReadIndexes(collection) {
+  // The local `test` database is intentionally read-only. Its existing
+  // indexes are sufficient for reads; do not create indexes from GET routes.
+  if (mongoose.connection.db?.databaseName === 'test') return;
+  await ensureNotificationIndexes(collection);
 }
 
 function privateResponse(res, data) {
@@ -148,7 +158,7 @@ export async function listNotifications(req, res) {
   if (!parsed.success) return res.status(400).json({ success: false, message: 'Invalid notification pagination.' });
   const { page, pageSize } = parsed.data;
   const collection = mongoose.connection.db.collection('notifications');
-  await ensureNotificationIndexes(collection);
+  await ensureNotificationReadIndexes(collection);
   const owner = ownerFilter(req);
   const [notifications, total, unreadCount] = await Promise.all([
     collection.find(owner, { projection: { title: 1, message: 1, type: 1, isRead: 1, createdAt: 1, relatedRequestNumber: 1, isDemo: 1 } })
@@ -166,7 +176,7 @@ export async function unreadNotificationCount(req, res) {
   if (!z.object({}).strict().safeParse(req.query).success)
     return res.status(400).json({ success: false, message: 'Unread count does not accept query parameters.' });
   const collection = mongoose.connection.db.collection('notifications');
-  await ensureNotificationIndexes(collection);
+  await ensureNotificationReadIndexes(collection);
   const unreadCount = await collection.countDocuments({ ...ownerFilter(req), isRead: false });
   return privateResponse(res, { unreadCount });
 }

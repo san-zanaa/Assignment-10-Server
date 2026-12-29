@@ -169,3 +169,45 @@ test('notification reads and mutations scope every query to identity, role, and 
   assert.deepEqual(removed.data.data, { deleted: true });
   assert.equal(notifications.length, 3);
 });
+
+test('Admin notification history includes legacy records across datasets without creating test DB indexes', async (t) => {
+  const previousDb = mongoose.connection.db;
+  const previousState = mongoose.connection.readyState;
+  const notifications = [
+    { _id: new mongoose.Types.ObjectId(), recipientId: 'admin-a', recipientRole: 'admin', isDemo: false, title: 'Existing notice', message: 'A legacy Admin notice.', type: 'CUSTOMER_REGISTERED', isRead: false, createdAt: new Date() },
+    { _id: new mongoose.Types.ObjectId(), recipientId: 'admin-a', recipientRole: 'admin', isDemo: true, title: 'Demo notice', message: 'A demo Admin notice.', type: 'REQUEST_SUBMITTED', isRead: false, createdAt: new Date() },
+    { _id: new mongoose.Types.ObjectId(), recipientId: 'admin-b', recipientRole: 'admin', isDemo: false, title: 'Private notice', message: 'Another Admin notice.', type: 'CUSTOMER_REGISTERED', isRead: false, createdAt: new Date() },
+  ];
+  let indexCalls = 0;
+  const matches = (record, filter) =>
+    filter.recipientId.$in.includes(record.recipientId) &&
+    record.recipientRole === filter.recipientRole &&
+    (filter.isDemo === undefined || record.isDemo === filter.isDemo);
+  const collection = {
+    async createIndexes() { indexCalls += 1; return []; },
+    find(filter, { projection }) {
+      return {
+        sort() { return this; },
+        skip() { return this; },
+        limit() { return this; },
+        async toArray() {
+          return notifications.filter((record) => matches(record, filter))
+            .map((record) => Object.fromEntries(Object.entries(record).filter(([key]) => key === '_id' || projection[key] === 1)));
+        },
+      };
+    },
+    async countDocuments(filter) { return notifications.filter((record) => matches(record, filter)).length; },
+  };
+  mongoose.connection.db = { databaseName: 'test', collection(name) { assert.equal(name, 'notifications'); return collection; } };
+  mongoose.connection.readyState = 1;
+  t.after(() => { mongoose.connection.db = previousDb; mongoose.connection.readyState = previousState; });
+
+  const result = response();
+  await listNotifications({
+    authUserId: 'admin-a', authRole: 'admin', dataScope: { isDemo: true },
+    query: {},
+  }, result);
+  assert.equal(result.data.data.total, 2);
+  assert.deepEqual(new Set(result.data.data.notifications.map((item) => item.title)), new Set(['Existing notice', 'Demo notice']));
+  assert.equal(indexCalls, 0);
+});

@@ -122,6 +122,7 @@ const categoryFields = {
 function categoriesForArea(categories, areaId) {
   const available = [];
   for (const category of categories) {
+    if (category.active !== true) continue;
     const fee = category.serviceAreaId && String(category.serviceAreaId) === areaId
       ? category
       : category.collectionFees?.find(entry => entry.serviceAreaId === areaId);

@@ -4,6 +4,19 @@ import test from 'node:test';
 import { createStripePaymentHandlers, stripeAmountMinor } from './stripe-payments.js';
 import { stripeEnvironment } from './stripe-config.js';
 
+test('checkout rejects missing webhook configuration before creating an attempt', async () => {
+  const fixture = createFixture();
+  const handlers = createStripePaymentHandlers({
+    getDb: () => fixture.db,
+    getConfig: () => ({ checkoutAvailable: false, webhookSecret: '' }),
+    getStripe: () => { throw new Error('Stripe must not be contacted'); },
+  });
+  const response = fixture.res();
+  await handlers.createCheckoutSession(fixture.req(), response);
+  assert.equal(response.statusCode, 503);
+  assert.equal(fixture.payments().length, 0);
+});
+
 function same(a, b) {
   if (a instanceof ObjectId || b instanceof ObjectId || (a && typeof a.toHexString === 'function') || (b && typeof b.toHexString === 'function')) return String(a) === String(b);
   return a === b;

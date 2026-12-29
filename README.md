@@ -110,6 +110,8 @@ Booking requires active priced categories and service areas in the account's dat
 
 Stripe is configured in test mode only. Put `STRIPE_SECRET_KEY=sk_test_...` and `STRIPE_WEBHOOK_SECRET=whsec_...` in this backend's ignored `.env`; only the publishable `pk_test_...` belongs in the frontend's ignored `.env.local`. Set the frontend/backend URLs there as well. The service refuses live mode and live secret keys. Missing webhook configuration leaves checkout unavailable and does not alter request status.
 
+Payment readiness is separate from database connectivity: `/api/ready` reports both, while `/api/ready/payments` returns 503 unless the test gateway configuration, required indexes, and a transaction-capable MongoDB topology are available. Checkout, cancellation, and webhook processing fail closed with 503 while payment readiness is unavailable; Stripe can retry webhook delivery. Payment readiness is checked again after a database reconnect. The topology check cannot guarantee transaction permissions: actual transaction failures remain errors and must be tested on an isolated replica set or sharded deployment.
+
 Start the backend and forward signed sandbox events with the Stripe CLI:
 
 ```sh

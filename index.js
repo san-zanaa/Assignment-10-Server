@@ -68,16 +68,31 @@ import {
   ensureStripePaymentIndexes,
 } from './stripe-payments.js';
 import { stripeStartupStatus } from './stripe-config.js';
+import { createPaymentReadiness } from './payment-readiness.js';
 import { emailEnvironment, ensureEmailDeliveryIndexes } from './email-notifications.js';
 import { resolveClientOrigin } from './security-config.js';
-import { resolveMongoUri } from './production-database-guard.js';
+import {
+  databaseNameFromMongoUri,
+  isAllowedLocalReadOnlyRequest,
+  resolveMongoUri,
+} from './production-database-guard.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
 const clientUrl = resolveClientOrigin(process.env.CLIENT_URL, process.env.NODE_ENV);
 const mongoUri = resolveMongoUri(process.env);
+const readOnly = databaseNameFromMongoUri(mongoUri)?.toLowerCase() === 'test';
+if (readOnly && (process.env.NODE_ENV !== 'development' || process.env.VERCEL ||
+    port !== 5000 || clientUrl !== 'http://localhost:3000')) {
+  throw new Error('The test database is restricted to local development.');
+}
 
 const stripeStatus = stripeStartupStatus();
+const paymentReadiness = createPaymentReadiness({
+  connection: mongoose.connection,
+  ensureIndexes: ensureStripePaymentIndexes,
+  stripeStatus,
+});
 if (stripeStatus.missing.length)
   console.warn('Stripe test integration is incomplete.', { missing: stripeStatus.missing });
 else console.log('Stripe integration is restricted to test mode.');
@@ -91,8 +106,14 @@ app.use(helmet({
     : false,
 }));
 app.use(cors({ origin: clientUrl, credentials: true }));
+if (readOnly) {
+  app.use((req, res, next) => {
+    if (isAllowedLocalReadOnlyRequest(req.method, req.path)) return next();
+    return res.status(403).json({ success: false, message: 'Local database access is read-only.' });
+  });
+}
 // Stripe verifies the exact bytes it sent. Keep this route ahead of express.json().
-app.post('/api/payments/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), handleStripeWebhook);
+app.post('/api/payments/stripe/webhook', paymentReadiness.requireReady, express.raw({ type: 'application/json', limit: '1mb' }), handleStripeWebhook);
 const pickupRequestLimit = createCustomerRequestRateLimiter();
 app.post('/api/customer/requests', requireCustomer, pickupRequestLimit, express.json({ limit: '3mb' }), createPickupRequest);
 app.use(express.json());
@@ -110,7 +131,13 @@ app.get('/api/ready', (_req, res) => {
   res.status(connected ? 200 : 503).json({
     success: connected,
     database: connected ? 'connected' : 'unavailable',
+    payment: paymentReadiness.ready() ? 'ready' : 'unavailable',
   });
+});
+
+app.get('/api/ready/payments', (_req, res) => {
+  const ready = paymentReadiness.ready();
+  res.status(ready ? 200 : 503).json({ success: ready, payment: ready ? 'ready' : 'unavailable' });
 });
 
 app.get('/api/public/categories', publicCategories);
@@ -139,9 +166,9 @@ const paymentInitiationLimit = rateLimit({
   keyGenerator: (req) => `customer:${String(req.customerId)}`,
   message: { success: false, message: 'Too many payment attempts. Wait a moment and retry.' },
 });
-app.post('/api/customer/payments/checkout', requireCustomer, paymentInitiationLimit, createCustomerCheckoutSession);
+app.post('/api/customer/payments/checkout', requireCustomer, paymentInitiationLimit, paymentReadiness.requireReady, createCustomerCheckoutSession);
 app.get('/api/customer/payments/:paymentId', requireCustomer, getCustomerStripePayment);
-app.post('/api/customer/payments/:paymentId/cancel', requireCustomer, cancelCustomerCheckoutSession);
+app.post('/api/customer/payments/:paymentId/cancel', requireCustomer, paymentReadiness.requireReady, cancelCustomerCheckoutSession);
 app.get('/api/customer/recycling-impact', requireCustomer, getCustomerRecyclingImpact);
 app.get('/api/customer/notifications', requireCustomer, listNotifications);
 app.get('/api/customer/notifications/unread-count', requireCustomer, unreadNotificationCount);
@@ -208,7 +235,7 @@ app.use((error, req, res, _next) => {
 // point. app.listen() below remains the entry for local and long-running hosts.
 export default app;
 
-const server = app.listen(port, () => {
+const server = app.listen(port, readOnly ? '127.0.0.1' : undefined, () => {
   console.log(`EcoCycle API listening on port ${port}`);
 });
 
@@ -220,7 +247,15 @@ mongoose.connection.on('error', (error) => {
   console.error('MongoDB connection error', { errorType: error.name });
 });
 mongoose.connection.on('disconnected', () => {
+  paymentReadiness.reset();
   if (!stopping) console.warn('MongoDB disconnected; the API is not ready.');
+});
+
+mongoose.connection.on('connected', () => {
+  if (readOnly || stopping) return;
+  void paymentReadiness.initialize().then((ready) => {
+    if (!ready && !stopping) console.error('Payment database protections are unavailable.');
+  });
 });
 
 async function connectDatabase() {
@@ -230,20 +265,18 @@ async function connectDatabase() {
     return;
   }
   try {
-    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 15000 });
+    await mongoose.connect(mongoUri, {
+      serverSelectionTimeoutMS: 15000,
+      ...(readOnly && { autoIndex: false, autoCreate: false }),
+    });
   } catch (error) {
     console.error('MongoDB initial connection failed; retrying in 5 seconds.', { errorType: error.name });
     if (!stopping) retryTimer = setTimeout(connectDatabase, 5000);
     return;
   }
-  // Index creation runs only after a successful connection. A failure here is a
-  // database-side problem (conflicting index, duplicate data, or write policy),
-  // not a connection problem, so it is reported once instead of being retried
-  // every five seconds. The next restart reattempts it.
-  try {
-    await ensureStripePaymentIndexes(mongoose.connection.db);
-  } catch (error) {
-    console.error('Payment indexes were not created; payment history queries may be degraded until the next restart.', { errorType: error.name, errorCode: error.code });
+  if (readOnly) {
+    console.log('MongoDB connected in read-only local development mode.');
+    return;
   }
   try {
     await ensureEmailDeliveryIndexes(mongoose.connection.db.collection('emailDeliveryLogs'));

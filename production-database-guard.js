@@ -51,3 +51,11 @@ export function resolveMongoUri({ NODE_ENV, MONGODB_URI, MONGODB_URL }) {
   assertProductionDatabaseConfiguration(NODE_ENV, uri);
   return uri;
 }
+
+export function isAllowedLocalReadOnlyRequest(method, path) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return true;
+  return method === 'POST' && [
+    '/api/customer/pickup-options/estimate',
+    '/api/customer/requests',
+  ].includes(path);
+}

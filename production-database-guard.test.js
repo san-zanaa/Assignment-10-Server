@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertProductionDatabaseConfiguration, databaseNameFromMongoUri, resolveMongoUri } from './production-database-guard.js';
+import {
+  assertProductionDatabaseConfiguration,
+  databaseNameFromMongoUri,
+  isAllowedLocalReadOnlyRequest,
+  resolveMongoUri,
+} from './production-database-guard.js';
 
 test('reads only the database name from a Mongo URI without connecting', () => {
   assert.equal(databaseNameFromMongoUri('mongodb://user%40name:p%2Fss%3Aword@db.example/production?authSource=admin'), 'production');
@@ -51,4 +56,17 @@ test('production resolves the same URI for validation and connection without lea
 test('development remains usable with local and test databases', () => {
   assert.equal(assertProductionDatabaseConfiguration('development', 'mongodb://localhost/test'), null);
   assert.equal(assertProductionDatabaseConfiguration('development', undefined), null);
+});
+
+test('local test database allows only pickup estimation and authenticated request creation writes', () => {
+  assert.equal(isAllowedLocalReadOnlyRequest('POST', '/api/customer/pickup-options/estimate'), true);
+  assert.equal(isAllowedLocalReadOnlyRequest('POST', '/api/customer/requests'), true);
+  for (const [method, path] of [
+    ['POST', '/api/admin/categories'],
+    ['POST', '/api/operator/requests/123/collect'],
+    ['POST', '/api/customer/requests/123/cancel'],
+    ['PATCH', '/api/customer/requests'],
+    ['POST', '/api/customer/requests/'],
+  ]) assert.equal(isAllowedLocalReadOnlyRequest(method, path), false);
+  assert.equal(isAllowedLocalReadOnlyRequest('GET', '/api/admin/requests'), true);
 });
