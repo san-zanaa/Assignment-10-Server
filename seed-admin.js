@@ -1,5 +1,6 @@
 import { MongoClient, ObjectId } from 'mongodb';
 import './environment.js';
+import { resolveMongoUri } from './production-database-guard.js';
 
 class SeedError extends Error {}
 
@@ -8,7 +9,7 @@ async function seedAdmin() {
   const password = process.env.ADMIN_PASSWORD || '';
   const name = (process.env.ADMIN_NAME || 'Administrator').trim();
   const requestedRole = (process.env.ADMIN_ROLE || 'ADMIN').trim().toUpperCase();
-  const mongoUri = process.env.MONGODB_URI || process.env.MONGODB_URL;
+  const mongoUri = resolveMongoUri(process.env);
   const origin = (process.env.BETTER_AUTH_URL || process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {

@@ -16,7 +16,11 @@ export const categories = [
   adminCategoryCreateSchema.parse({ name, pricePerKg, description, active: true }));
 
 export const areas = ['Mirpur, Dhaka', 'Dhanmondi, Dhaka', 'Uttara, Dhaka', 'Mohammadpur, Dhaka']
-  .map(name => serviceAreaCreateSchema.parse({ name, active: true }));
+  .map(name => {
+    const area = serviceAreaCreateSchema.parse({ name, active: true });
+    delete area.kind;
+    return area;
+  });
 
 const names = {
   customer: ['Nusrat Jahan', 'Arif Hossain', 'Farhana Akter', 'Tanvir Ahmed', 'Sharmin Sultana',

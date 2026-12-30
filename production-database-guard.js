@@ -1,4 +1,3 @@
-const nonProductionDatabase = /^ecocycle_(?:local_demo|demo|e2e|requests_test)(?:_|$)/;
 const mongoUriPattern = /^(mongodb(?:\+srv)?:\/\/)([^/?#]+)\/([^/?#]+)(?:\?[^#]*)?$/i;
 
 export function databaseNameFromMongoUri(uri) {
@@ -30,13 +29,8 @@ export function databaseNameFromMongoUri(uri) {
 export function assertProductionDatabaseConfiguration(nodeEnv, uri) {
   if (nodeEnv !== 'production') return null;
   const databaseName = databaseNameFromMongoUri(uri);
-  const normalizedName = databaseName?.toLowerCase();
-  if (
-    !normalizedName ||
-    normalizedName === 'test' ||
-    nonProductionDatabase.test(normalizedName)
-  ) {
-    throw new Error('Production MongoDB configuration must select a dedicated production database.');
+  if (databaseName !== 'waste') {
+    throw new Error('Production MongoDB configuration must select the waste database.');
   }
   return databaseName;
 }

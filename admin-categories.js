@@ -130,7 +130,7 @@ async function duplicateName(categories, scope, name, exceptId) {
 
 export async function publicCategories(_req, res) {
   const records = await mongoose.connection.db.collection('categories')
-    .find({ active: true })
+    .find({ active: true }, { timeoutMS: 2500 })
     .sort({ name: 1, _id: 1 }).toArray();
   const categories = new Map();
   for (const record of records) {
@@ -138,7 +138,7 @@ export async function publicCategories(_req, res) {
     const key = nameKey(record.name);
     if (record.isDemo && categories.has(key)) continue;
     categories.set(key, {
-      id: String(record._id), name: record.name, description: record.description,
+      id: String(record._id), name: record.name, description: typeof record.description === 'string' ? record.description : '',
       ...(!record.serviceAreaId && !record.collectionFees?.length && { pricePerKg: record.pricePerKg }), isDemo: record.isDemo === true,
     });
   }

@@ -1,10 +1,11 @@
 import './environment.js';
+import { resolveMongoUri } from './production-database-guard.js';
 import mongoose from 'mongoose';
 import { proposedBangladeshServiceAreas } from './bangladesh-service-area-data.js';
 import { seedServiceAreas } from './admin-service-areas.js';
 
 try {
-  const uri = process.env.MONGODB_URI || process.env.MONGODB_URL;
+  const uri = resolveMongoUri(process.env);
   if (!uri) throw new Error('Configure the backend MongoDB connection.');
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
   console.log('Bangladesh service areas:', await seedServiceAreas(proposedBangladeshServiceAreas()));

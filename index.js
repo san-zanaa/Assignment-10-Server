@@ -2,9 +2,9 @@ import './environment.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import { createDatabaseAccess, responseStatus } from './database-access.js';
 import mongoose from 'mongoose';
 import { mongoConnectionDiagnostics } from './mongo-connection-diagnostics.js';
-import { temporaryMongoNetworkProbe } from './temporary-mongo-network-probe.js';
 import { rateLimit } from 'express-rate-limit';
 import { createCustomerRequestRateLimiter } from './customer-request-rate-limit.js';
 import { requireAdmin, requireCustomer, requireOperator, customerDashboard } from './customer-dashboard.js';
@@ -89,6 +89,10 @@ if (readOnly && (process.env.NODE_ENV !== 'development' || process.env.VERCEL ||
   throw new Error('The test database is restricted to local development.');
 }
 
+const serverless = Boolean(process.env.VERCEL);
+const database = createDatabaseAccess({ connection: mongoose.connection, connect: connectDatabase });
+app.locals.database = database;
+
 const stripeStatus = stripeStartupStatus();
 const paymentReadiness = createPaymentReadiness({
   connection: mongoose.connection,
@@ -114,8 +118,23 @@ if (readOnly) {
     return res.status(403).json({ success: false, message: 'Local database access is read-only.' });
   });
 }
+async function waitForPaymentInitialization() {
+  if (!paymentInitialization || paymentReadiness.ready()) return;
+  let timer;
+  try {
+    await Promise.race([paymentInitialization, new Promise(resolve => { timer = setTimeout(resolve, 2500); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function requirePaymentReady(req, res, next) {
+  await waitForPaymentInitialization();
+  return paymentReadiness.requireReady(req, res, next);
+}
+
 // Stripe verifies the exact bytes it sent. Keep this route ahead of express.json().
-app.post('/api/payments/stripe/webhook', paymentReadiness.requireReady, express.raw({ type: 'application/json', limit: '1mb' }), handleStripeWebhook);
+app.post('/api/payments/stripe/webhook', database.requireDatabase, requirePaymentReady, express.raw({ type: 'application/json', limit: '1mb' }), handleStripeWebhook);
 const pickupRequestLimit = createCustomerRequestRateLimiter();
 app.post('/api/customer/requests', requireCustomer, pickupRequestLimit, express.json({ limit: '3mb' }), createPickupRequest);
 app.use(express.json());
@@ -128,8 +147,8 @@ app.get('/api/health', (_req, res) => {
   res.json({ success: true, service: 'ecocycle-api' });
 });
 
-app.get('/api/ready', (_req, res) => {
-  const connected = mongoose.connection.readyState === 1;
+app.get('/api/ready', async (_req, res) => {
+  const connected = await database.available();
   res.status(connected ? 200 : 503).json({
     success: connected,
     database: connected ? 'connected' : 'unavailable',
@@ -137,12 +156,13 @@ app.get('/api/ready', (_req, res) => {
   });
 });
 
-app.get('/api/ready/payments', (_req, res) => {
+app.get('/api/ready/payments', async (_req, res) => {
+  if (await database.available()) await waitForPaymentInitialization();
   const ready = paymentReadiness.ready();
   res.status(ready ? 200 : 503).json({ success: ready, payment: ready ? 'ready' : 'unavailable' });
 });
 
-app.get('/api/public/categories', publicCategories);
+app.get('/api/public/categories', database.requireDatabase, publicCategories);
 app.get('/api/customer/dashboard', requireCustomer, customerDashboard);
 app.get('/api/operator/dashboard', requireOperator, getOperatorDashboard);
 app.get('/api/operator/requests', requireOperator, listOperatorRequests);
@@ -168,9 +188,9 @@ const paymentInitiationLimit = rateLimit({
   keyGenerator: (req) => `customer:${String(req.customerId)}`,
   message: { success: false, message: 'Too many payment attempts. Wait a moment and retry.' },
 });
-app.post('/api/customer/payments/checkout', requireCustomer, paymentInitiationLimit, paymentReadiness.requireReady, createCustomerCheckoutSession);
+app.post('/api/customer/payments/checkout', requireCustomer, paymentInitiationLimit, requirePaymentReady, createCustomerCheckoutSession);
 app.get('/api/customer/payments/:paymentId', requireCustomer, getCustomerStripePayment);
-app.post('/api/customer/payments/:paymentId/cancel', requireCustomer, paymentReadiness.requireReady, cancelCustomerCheckoutSession);
+app.post('/api/customer/payments/:paymentId/cancel', requireCustomer, requirePaymentReady, cancelCustomerCheckoutSession);
 app.get('/api/customer/recycling-impact', requireCustomer, getCustomerRecyclingImpact);
 app.get('/api/customer/notifications', requireCustomer, listNotifications);
 app.get('/api/customer/notifications/unread-count', requireCustomer, unreadNotificationCount);
@@ -223,7 +243,7 @@ app.use((_req, res) => {
 });
 
 app.use((error, req, res, _next) => {
-  const status = error.status >= 400 && error.status < 500 ? error.status : mongoose.connection.readyState !== 1 ? 503 : 500;
+  const status = responseStatus(error);
   if (status >= 500) {
     console.error('API request failed', { method: req.method, route: req.route?.path || 'unknown', status, errorType: error.name });
   }
@@ -237,19 +257,20 @@ app.use((error, req, res, _next) => {
 // point. app.listen() below remains the entry for local and long-running hosts.
 export default app;
 
-const server = app.listen(port, readOnly ? '127.0.0.1' : undefined, () => {
+const server = serverless ? undefined : app.listen(port, readOnly ? '127.0.0.1' : undefined, () => {
   console.log(`EcoCycle API listening on port ${port}`);
 });
 
 let retryTimer;
 let stopping = false;
 let connectionEverSucceeded = false;
-let temporaryNetworkProbeStarted = false;
+let paymentInitialization;
 
 mongoose.connection.on('error', (error) => {
   console.error('MongoDB connection error', mongoConnectionDiagnostics(error, connectionEverSucceeded));
 });
 mongoose.connection.on('disconnected', () => {
+  paymentInitialization = undefined;
   paymentReadiness.reset();
   if (!stopping) console.warn('MongoDB disconnected; the API is not ready.');
 });
@@ -257,7 +278,7 @@ mongoose.connection.on('disconnected', () => {
 mongoose.connection.on('connected', () => {
   connectionEverSucceeded = true;
   if (readOnly || stopping) return;
-  void paymentReadiness.initialize().then((ready) => {
+  paymentInitialization = paymentReadiness.initialize().then((ready) => {
     if (!ready && !stopping) console.error('Payment database protections are unavailable.');
   });
 });
@@ -274,14 +295,7 @@ async function connectDatabase() {
       ...(readOnly && { autoIndex: false, autoCreate: false }),
     });
   } catch (error) {
-    console.error('MongoDB initial connection failed; retrying in 5 seconds.', mongoConnectionDiagnostics(error, connectionEverSucceeded));
-    if (!temporaryNetworkProbeStarted) {
-      temporaryNetworkProbeStarted = true;
-      void temporaryMongoNetworkProbe(mongoUri)
-        .then((results) => console.warn('TEMPORARY MongoDB network probe; remove after diagnosis.', results))
-        .catch(() => console.warn('TEMPORARY MongoDB network probe failed before producing safe results.'));
-    }
-    if (!stopping) retryTimer = setTimeout(connectDatabase, 5000);
+    console.error('MongoDB initial connection failed.', mongoConnectionDiagnostics(error, connectionEverSucceeded));
     return;
   }
   if (readOnly) {
@@ -296,14 +310,21 @@ async function connectDatabase() {
   console.log('MongoDB connected');
 }
 
-void connectDatabase();
+async function startLocalDatabase() {
+  const connected = await database.start();
+  if (!connected && !stopping) retryTimer = setTimeout(startLocalDatabase, 5000);
+}
+
+if (!serverless && mongoUri) void startLocalDatabase();
 
 async function shutdown() {
   stopping = true;
   clearTimeout(retryTimer);
-  server.close();
+  server?.close();
   await mongoose.disconnect();
 }
 
-process.once('SIGINT', shutdown);
-process.once('SIGTERM', shutdown);
+if (server) {
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}

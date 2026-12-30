@@ -1,4 +1,5 @@
 import './environment.js';
+import { resolveMongoUri } from './production-database-guard.js';
 import mongoose from 'mongoose';
 import { nameKey } from './admin-categories.js';
 
@@ -46,7 +47,7 @@ async function seed(db) {
 }
 
 try {
-  await mongoose.connect(process.env.MONGODB_URI || process.env.MONGODB_URL, { serverSelectionTimeoutMS: 10000 });
+  await mongoose.connect(resolveMongoUri(process.env), { serverSelectionTimeoutMS: 10000 });
   console.log('Mirpur collection fees:', await seed(mongoose.connection.db));
 } catch (error) {
   console.error('Collection fee seed failed:', error.name, error.code ?? '');

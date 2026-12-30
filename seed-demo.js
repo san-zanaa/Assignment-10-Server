@@ -1,4 +1,5 @@
 import './environment.js';
+import { resolveMongoUri } from './production-database-guard.js';
 import { config } from 'dotenv';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -11,7 +12,7 @@ import { balanced } from './recycling-rules.js';
 
 config({ path: fileURLToPath(new URL('.env.demo', import.meta.url)), quiet: true });
 let origin;
-const mongoUri = process.env.MONGODB_URI || process.env.MONGODB_URL;
+const mongoUri = resolveMongoUri(process.env);
 const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
 const passwords = { customer: process.env.DEMO_CUSTOMER_PASSWORD, operator: process.env.DEMO_OPERATOR_PASSWORD };
 

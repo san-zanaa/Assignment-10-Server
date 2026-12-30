@@ -73,7 +73,7 @@ export function requireRole(requiredRole) {
       return res
         .status(403)
         .json({ success: false, message: `${requiredRole} access required` });
-    if (mongoose.connection.readyState !== 1)
+    if ((mongoose.connection.readyState !== 1 || !mongoose.connection.db) && !(await req.app?.locals?.database?.available()))
       return res
         .status(503)
         .json({ success: false, message: 'Database unavailable' });
