@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
+import { mongoConnectionDiagnostics } from './mongo-connection-diagnostics.js';
 import { rateLimit } from 'express-rate-limit';
 import { createCustomerRequestRateLimiter } from './customer-request-rate-limit.js';
 import { requireAdmin, requireCustomer, requireOperator, customerDashboard } from './customer-dashboard.js';
@@ -241,10 +242,10 @@ const server = app.listen(port, readOnly ? '127.0.0.1' : undefined, () => {
 
 let retryTimer;
 let stopping = false;
+let connectionEverSucceeded = false;
 
 mongoose.connection.on('error', (error) => {
-  // Only log the error category. Driver messages can include connection data.
-  console.error('MongoDB connection error', { errorType: error.name });
+  console.error('MongoDB connection error', mongoConnectionDiagnostics(error, connectionEverSucceeded));
 });
 mongoose.connection.on('disconnected', () => {
   paymentReadiness.reset();
@@ -252,6 +253,7 @@ mongoose.connection.on('disconnected', () => {
 });
 
 mongoose.connection.on('connected', () => {
+  connectionEverSucceeded = true;
   if (readOnly || stopping) return;
   void paymentReadiness.initialize().then((ready) => {
     if (!ready && !stopping) console.error('Payment database protections are unavailable.');
@@ -270,7 +272,7 @@ async function connectDatabase() {
       ...(readOnly && { autoIndex: false, autoCreate: false }),
     });
   } catch (error) {
-    console.error('MongoDB initial connection failed; retrying in 5 seconds.', { errorType: error.name });
+    console.error('MongoDB initial connection failed; retrying in 5 seconds.', mongoConnectionDiagnostics(error, connectionEverSucceeded));
     if (!stopping) retryTimer = setTimeout(connectDatabase, 5000);
     return;
   }
