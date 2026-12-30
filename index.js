@@ -4,6 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { mongoConnectionDiagnostics } from './mongo-connection-diagnostics.js';
+import { temporaryMongoNetworkProbe } from './temporary-mongo-network-probe.js';
 import { rateLimit } from 'express-rate-limit';
 import { createCustomerRequestRateLimiter } from './customer-request-rate-limit.js';
 import { requireAdmin, requireCustomer, requireOperator, customerDashboard } from './customer-dashboard.js';
@@ -243,6 +244,7 @@ const server = app.listen(port, readOnly ? '127.0.0.1' : undefined, () => {
 let retryTimer;
 let stopping = false;
 let connectionEverSucceeded = false;
+let temporaryNetworkProbeStarted = false;
 
 mongoose.connection.on('error', (error) => {
   console.error('MongoDB connection error', mongoConnectionDiagnostics(error, connectionEverSucceeded));
@@ -273,6 +275,12 @@ async function connectDatabase() {
     });
   } catch (error) {
     console.error('MongoDB initial connection failed; retrying in 5 seconds.', mongoConnectionDiagnostics(error, connectionEverSucceeded));
+    if (!temporaryNetworkProbeStarted) {
+      temporaryNetworkProbeStarted = true;
+      void temporaryMongoNetworkProbe(mongoUri)
+        .then((results) => console.warn('TEMPORARY MongoDB network probe; remove after diagnosis.', results))
+        .catch(() => console.warn('TEMPORARY MongoDB network probe failed before producing safe results.'));
+    }
     if (!stopping) retryTimer = setTimeout(connectDatabase, 5000);
     return;
   }
